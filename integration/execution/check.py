@@ -236,9 +236,14 @@ async def rate_limit() -> None:
 
 
 async def metrics() -> None:
-    async with httpx.AsyncClient(timeout=10) as http:
-        frozen = (await http.get(f"{FROZEN_HEALTH}/metrics")).text
-        live = (await http.get(f"{LIVE_HEALTH}/metrics")).text
+    async def scrape(url: str) -> str:
+        try:
+            async with httpx.AsyncClient(timeout=10) as http:
+                return (await http.get(f"{url}/metrics")).text
+        except httpx.TimeoutException:  # a health port frozen with its loop (0.8.7)
+            return "timeout"
+
+    frozen, live = await scrape(FROZEN_HEALTH), await scrape(LIVE_HEALTH)
 
     def lines(body: str, name: str) -> list[str]:
         return [line for line in body.splitlines() if line.startswith(name)]
