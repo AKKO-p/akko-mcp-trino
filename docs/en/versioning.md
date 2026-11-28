@@ -11,8 +11,10 @@ chart.
 
 While the major version is 0:
 
-- a **patch** release (0.8.5 to 0.8.6) fixes or adds, and never breaks: a setting, a tool, an
-  answer field or a default keeps its meaning;
+- a **patch** release (0.8.5 to 0.8.6) fixes or adds: a setting, a tool, an answer field or a
+  default keeps its meaning. The one exception is a security fix that cannot be made otherwise,
+  such as refusing at start a value that was tolerated: it is listed under **Security** in
+  [CHANGELOG.md](../../CHANGELOG.md), with what to change in [MIGRATING.md](../../MIGRATING.md);
 - a **minor** release (0.7 to 0.8) may break. Each break is listed in
   [CHANGELOG.md](../../CHANGELOG.md) under the release, and [MIGRATING.md](../../MIGRATING.md)
   says what to change.

@@ -84,7 +84,7 @@ an SBOM and their signed build provenance, as the Debian tags do.
 
 ## Verify an image
 
-From the releases after 0.8.6, each image is signed by cosign without a key, by the release
+From the releases after 0.8.7, each image is signed by cosign without a key, by the release
 workflow of the repository at the release's tag, and carries a signed SBOM. Pin the image by
 digest, then check it:
 

@@ -213,7 +213,7 @@ certifies that the release workflow of this repository, at the release's tag, pr
 digest, and it is recorded in Sigstore's public transparency log. Each image also carries a
 signed SBOM (SPDX) and a signed build provenance (SLSA); the provenance is on GHCR, under the same
 digest as on Docker Hub. The Python packages and the chart archive come with a Sigstore bundle
-each, attached to the release. Releases up to 0.8.6 carry the provenance and the SBOM, not the
+each, attached to the release. Releases up to 0.8.7 carry the provenance and the SBOM, not the
 cosign signatures.
 
 The image, its SBOM and its provenance (each command exits non-zero if the check fails):

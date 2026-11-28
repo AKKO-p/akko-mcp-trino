@@ -231,7 +231,7 @@ le workflow de release de ce dépôt, au tag de la release, a produit cette empr
 inscrite au journal de transparence public de Sigstore. Chaque image porte aussi un SBOM signé
 (SPDX) et une provenance de construction signée (SLSA) ; la provenance est sur GHCR, sous la même
 empreinte que sur Docker Hub. Les paquets Python et l'archive de la chart ont chacun un bundle
-Sigstore, joint à la release. Les releases jusqu'à la 0.8.6 portent la provenance et le SBOM, pas
+Sigstore, joint à la release. Les releases jusqu'à la 0.8.7 portent la provenance et le SBOM, pas
 les signatures cosign.
 
 L'image, son SBOM et sa provenance (chaque commande sort en erreur si la vérification échoue) :

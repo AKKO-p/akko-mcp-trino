@@ -11,8 +11,11 @@ chaque changement de la chart.
 
 Tant que la version majeure est 0 :
 
-- une release **corrective** (0.8.5 vers 0.8.6) corrige ou ajoute, et ne casse jamais rien : un
-  réglage, un tool, un champ de réponse ou une valeur par défaut garde son sens ;
+- une release **corrective** (0.8.5 vers 0.8.6) corrige ou ajoute : un réglage, un tool, un champ
+  de réponse ou une valeur par défaut garde son sens. Seule exception, un correctif de sécurité qui
+  ne peut pas se faire autrement, comme refuser au démarrage une valeur jusque-là tolérée : il est
+  listé sous **Security** dans [CHANGELOG.md](../../CHANGELOG.md), avec ce qu'il faut changer dans
+  [MIGRATING.md](../../MIGRATING.md) (en anglais) ;
 - une release **mineure** (0.7 vers 0.8) peut casser. Chaque rupture est listée dans
   [CHANGELOG.md](../../CHANGELOG.md) sous la release, et [MIGRATING.md](../../MIGRATING.md) (en
   anglais) dit quoi changer.
