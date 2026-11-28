@@ -179,6 +179,7 @@ def _server(trino_port: int, **settings: str) -> tuple[subprocess.Popen, int]:
             "TRINO_HTTP_SCHEME": "http",
             "TRINO_CATALOG": "tpch",
             "TRINO_IDENTITY_MODE": "service",
+            "MCP_SHUTDOWN_DELAY_SECONDS": "0",  # the tests of the delay set their own
             **settings,
         }
     )
@@ -401,10 +402,10 @@ def test_the_shutdown_timeout_is_the_longest_a_call_may_run_unless_set(env):
     assert Config.from_env().shutdown_timeout_seconds is None
 
 
-def test_the_shutdown_delay_defaults_to_none_and_is_read(env):
-    assert Config.from_env().shutdown_delay_seconds == 0.0
-    env.setenv("MCP_SHUTDOWN_DELAY_SECONDS", "5")
+def test_the_shutdown_delay_defaults_to_five_seconds_and_is_read(env):
     assert Config.from_env().shutdown_delay_seconds == 5.0
+    env.setenv("MCP_SHUTDOWN_DELAY_SECONDS", "0")
+    assert Config.from_env().shutdown_delay_seconds == 0.0
 
 
 @pytest.mark.parametrize(

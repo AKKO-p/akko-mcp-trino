@@ -25,7 +25,7 @@ En option, un serveur Prometheus pour lire `/metrics`.
 | Trino | 351 et plus récent ; https avec l'authentificateur JWT pour `jwt`, avec un authentificateur par mot de passe ou par certificat et des règles d'impersonation pour `impersonation`, avec OAuth2 pour `oauth2` (stdio) ; http (en local) ou https pour `service` | une version récente avec les authentificateurs JWT et par certificat, derrière OPA et derrière des règles par fichier, avec des row filters et des column masks |
 | Moteurs de policies | OPA (`trino-opa`), Ranger (plugin Trino), contrôle d'accès par fichier de Trino | OPA et règles par fichier, avec des row filters et des column masks |
 | Identity providers | tout IdP OIDC qui publie un JWKS ; OAuth 2.0 Token Exchange, RFC 8693 (mode `jwt`) | Keycloak, token exchange standard |
-| MCP | protocole négocié par le SDK officiel `mcp` 2.2 (révisions de la poignée de main d'initialisation de 2024-11-05 à 2025-11-25, et la révision sans état 2026-07-28) ; transports `streamable-http`, `sse` et `stdio` | les trois transports, client officiel du SDK à sa révision par défaut, en CI |
+| MCP | protocole négocié par le SDK officiel `mcp` 2.3 (révisions de la poignée de main d'initialisation de 2024-11-05 à 2025-11-25, et la révision sans état 2026-07-28) ; transports `streamable-http`, `sse` et `stdio` | les trois transports, client officiel du SDK à sa révision par défaut, en CI |
 | MCP hosts | à distance : tout MCP host qui envoie un en-tête bearer ; en local : tout MCP host stdio | le SDK Python, l'agent d'exemple |
 | Modèles | tous : le serveur ne parle jamais à un modèle | pas testé en CI ; les [rapports d'agent](https://github.com/AKKO-p/akko-sandbox/tree/main/agent/reports) du sandbox mesurent des modèles qui pilotent les tools |
 

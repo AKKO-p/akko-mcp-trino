@@ -137,7 +137,8 @@ A Helm chart ships in [`charts/akko-mcp-trino/`](../../charts/akko-mcp-trino/). 
 the server with token verification on and identity mode `jwt`. The pod runs as a non-root user,
 with a read-only root filesystem, and also runs under OpenShift's arbitrary UID. Secrets are read
 from an existing Secret. The chart can also add an internal CA, an Ingress, an OpenShift Route, a
-NetworkPolicy and a PodDisruptionBudget.
+NetworkPolicy, a PodDisruptionBudget and a HorizontalPodAutoscaler. Any replica answers any client,
+and a pod stops without cutting a call: see [Several instances and sizing](scaling.md).
 
 `helm template` fails on a setting that cannot work, such as one the server would refuse at
 start. A setting that works but leaves something open, such as token verification turned off in

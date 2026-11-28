@@ -173,7 +173,7 @@ DEFAULT_PROFILE_MAX_CONCURRENT = 4
 # connections and gives the calls in flight MCP_SHUTDOWN_TIMEOUT_SECONDS to end (the call budget
 # when unset, this when there is none) before it cancels their Trino queries and exits.
 DEFAULT_STATELESS_HTTP = True
-DEFAULT_SHUTDOWN_DELAY_SECONDS = 0.0
+DEFAULT_SHUTDOWN_DELAY_SECONDS = 5.0
 DEFAULT_SHUTDOWN_TIMEOUT_SECONDS = 120.0
 MAX_PROFILE_MAX_CONCURRENT = 64
 # The tool calls one process runs at once, each in a thread of its own (MCP_MAX_CONCURRENT_CALLS),

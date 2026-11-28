@@ -190,6 +190,18 @@ With `tests.enabled`, a second policy lets the `helm test` pod reach the cluster
 server's health port and `networkPolicy.egress.extra` (where a data catalog's peers go, which
 its `--check` asks), so that the test passes in a namespace that denies egress by default.
 
+## Several replicas
+
+Any replica answers any client while `server.statelessHttp` is `true`, the default, whatever the
+client's protocol revision: no affinity is needed. An upgrade starts a new pod before it stops an
+old one, and each pod stops cleanly: it serves `shutdown.delaySeconds` more, each answer closing its
+connection, gives the calls in flight their time, then cancels their Trino queries; the grace
+period is computed from these. For production, start from
+[`ci/production-values.yaml`](ci/production-values.yaml): an autoscaler from 2 to 6 replicas on
+CPU, a disruption budget, the replicas spread over nodes and zones. The
+[Several instances and sizing](../../docs/en/scaling.md) page gives the measures and what is still
+lost.
+
 ## Tools exposed
 
 `server.toolsets` (`MCP_TOOLSETS`), `server.tools` (`MCP_TOOLS`) and `server.excludeTools`
@@ -241,7 +253,9 @@ PodDisruptionBudget and the anti-affinity.
 | Value | Meaning | Default |
 |---|---|---|
 | `image.repository`, `image.tag`, `image.digest` | the image; the tag defaults to the chart's `appVersion`, a digest takes precedence | `akkoai/akko-mcp-trino`, `""`, `""` |
-| `replicaCount` | replicas | `1` |
+| `replicaCount` | replicas; ignored under `autoscaling.enabled` | `1` |
+| `strategy` | the Deployment's update strategy: a new pod is ready before an old one stops | `RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` |
+| `autoscaling.enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`, `behavior` | a HorizontalPodAutoscaler; a target needs the matching `resources.requests` | off, `2`, `6`, `70`, `null`, `{}` |
 | `openshift` | leave the user and group to the SCC (also detected) | `false` |
 | `transport` | `streamable-http` or `sse` (`MCP_TRANSPORT`) | `streamable-http` |
 | `ports.mcp`, `ports.health` | listening ports (`MCP_PORT`, `MCP_HEALTH_PORT`) | `3000`, `3001` |
@@ -249,6 +263,7 @@ PodDisruptionBudget and the anti-affinity.
 | `server.toolPlugins`, `server.extensions` | plugins and extensions installed in the image (`MCP_TOOL_PLUGINS`, `MCP_EXTENSIONS`) | `[]` |
 | `server.logFormat` | the log lines, `text` or `json` (`MCP_LOG_FORMAT`); `json` is advised in production, see [Audit and logs](../../docs/en/operations.md#audit-and-logs) | `text` |
 | `server.trustedProxies` | the proxies (CIDR or addresses) whose `X-Forwarded-For` gives the client's address in the audit (`MCP_TRUSTED_PROXIES`) | `[]` |
+| `server.statelessHttp` | streamable HTTP without a session, so any replica answers any client (`MCP_STATELESS_HTTP`); with `false` and more than one replica, NOTES warns unless `service.sessionAffinity` is `ClientIP` | `true` |
 | `trino.host`, `trino.port` | the coordinator (`TRINO_HOST`, `TRINO_PORT`) | required, `8443` |
 | `trino.httpScheme` | `http` or `https` (`TRINO_HTTP_SCHEME`) | `https` |
 | `trino.catalog` | session catalog, never `system` (`TRINO_CATALOG`) | required |
@@ -270,15 +285,18 @@ PodDisruptionBudget and the anti-affinity.
 | `ca.configMap`, `ca.secret`, `ca.key`, `ca.setSslCertFile` | an internal CA bundle | `""`, `""`, `ca.crt`, `true` |
 | `extraEnv`, `extraEnvFrom`, `extraVolumes`, `extraVolumeMounts`, `extraContainers` | added as is; a secret only through `valueFrom` | `[]` |
 | `podSecurityContext`, `securityContext` | see [values.yaml](values.yaml) | non-root, read-only, no capability |
-| `resources` | requests and limits | `100m`/`128Mi`, `1`/`384Mi` |
+| `resources` | requests and limits | `100m`/`192Mi`, `1`/`768Mi` |
+| `shutdown.delaySeconds`, `timeoutSeconds`, `marginSeconds` | the clean stop: served with `Connection: close` (`MCP_SHUTDOWN_DELAY_SECONDS`), then the calls in flight (`MCP_SHUTDOWN_TIMEOUT_SECONDS`, `null`: the call budget), then the Trino queries cancelled | `5`, `null`, `10` |
+| `terminationGracePeriodSeconds` | `null` computes the delay, the shutdown timeout, `trino.requestTimeoutSeconds` and the margin; a lower value is warned of | `null` (165 s) |
 | `livenessProbe`, `readinessProbe`, `startupProbe` | `/health` (never touches Trino), `/ready` (reaches Trino), `/health` | on the health port |
 | `service.type`, `service.acknowledgePlainHttp` | the MCP Service, NOTES warns of a type other than `ClusterIP`; the acknowledgement is deprecated, without effect | `ClusterIP`, `false` |
 | `service.exposeHealthPort`, `service.extraPorts` | the health Service (`<fullname>-health`, always `ClusterIP`), more MCP Service ports | `true`, `[]` |
+| `service.sessionAffinity`, `service.sessionAffinityTimeoutSeconds` | `ClientIP` keeps a client on one pod, for sessions (`server.statelessHttp: false`, `sse`); a Route or an Ingress balances on its own | `None`, `null` (10800 s) |
 | `ingress.*` | an Ingress to the MCP port; paths default to the transport's endpoint | off |
 | `route.*` | an OpenShift Route, `edge` or `reencrypt`; `route.tls.externalCertificate` names the certificate's Secret | off, `edge` |
 | `networkPolicy.*` | see above | off |
-| `podDisruptionBudget.enabled`, `minAvailable`, `maxUnavailable` | a PodDisruptionBudget; `minAvailable` (1 when both are `null`) below `replicaCount` | off, `null`, `null` |
-| `podAntiAffinity` | `soft` spreads the replicas over nodes when it can | `""` |
+| `podDisruptionBudget.enabled`, `minAvailable`, `maxUnavailable` | a PodDisruptionBudget; `minAvailable` (1 when both are `null`) below `replicaCount`; with more than one replica, NOTES warns while it is off | off, `null`, `null` |
+| `podAntiAffinity` | `soft` spreads the replicas over nodes when it can, `hard` requires one per node, `""` sets none | `soft` |
 | `affinity`, `nodeSelector`, `tolerations`, `topologySpreadConstraints`, `priorityClassName` | scheduling | none |
 | `serviceAccount.create`, `name`, `annotations`, `automountServiceAccountToken` | the ServiceAccount | `true`, the full name, `{}`, `false` |
 | `tests.enabled`, `tests.ready` | the `helm test` pod, and whether it calls `/ready` | `true`, `true` |

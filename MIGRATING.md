@@ -54,6 +54,21 @@ To get the lines a log collector reads without a parser, set `MCP_LOG_FORMAT=jso
 addresses (chart: `server.trustedProxies`). A later minor release may make `json` the default
 over HTTP; it will be announced here.
 
+- **Streamable HTTP without a session.** `MCP_STATELESS_HTTP` is `true` by default: a client
+  of a 2025 revision gets no `Mcp-Session-Id`, and every replica answers it. The server sends
+  no request to the client and no notification outside a call, so no tool changes. A client
+  that opens a `GET` stream for notifications gets `405`, which the official client accepts.
+  To keep the sessions of 0.8, set `MCP_STATELESS_HTTP=false` (`server.statelessHttp: false`),
+  and with more than one replica an affinity (`service.sessionAffinity: ClientIP`).
+- **The stop takes longer.** On SIGTERM the server serves 5 s more, then waits for the calls in
+  flight, up to the call budget. Outside the chart, give the process a grace period of at least
+  `MCP_SHUTDOWN_DELAY_SECONDS` + `MCP_SHUTDOWN_TIMEOUT_SECONDS` + `TRINO_REQUEST_TIMEOUT_SECONDS`
+  (`docker stop -t`, `terminationGracePeriodSeconds`), or lower them. The chart computes it.
+- **Helm chart 0.4.0.** `terminationGracePeriodSeconds` is `null` by default and computed (165 s);
+  a value of 30 kept from earlier values is warned of. The memory limit is `768Mi` and the request
+  `192Mi`; `podAntiAffinity` is `soft`. The update strategy is `maxUnavailable: 0`: an upgrade
+  needs room for one more pod.
+
 ## From 0.8.6 to 0.8.7
 
 - **Boolean settings are strict.** `TRINO_READ_ONLY`, `MCP_AUTH_ENABLED`, `MCP_AUTH_REQUIRED`,

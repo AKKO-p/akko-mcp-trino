@@ -137,7 +137,7 @@ echo "== 10. jwt mode, the default: the integration Keycloak (token exchange) an
 helm uninstall "$RELEASE" -n "$NS" --wait >/dev/null 2>&1
 sed "s#MCP_IMAGE#$MCP_IMAGE#" fixtures.yaml | k delete -f - --wait >/dev/null 2>&1
 k delete pod client outsider --wait >/dev/null 2>&1
-# Keycloak and Trino take about 2 GiB: wait for 6 GiB available on a shared node.
+# Keycloak and Trino take about 3.5 GiB: wait for 6 GiB available on a shared node.
 for _ in $(seq 60); do
   avail=$(awk '/MemAvailable/ {print int($2 / 1048576)}' /proc/meminfo 2>/dev/null || echo 99)
   [ "$avail" -ge 6 ] && break; echo "  ${avail} GiB available, waiting"; sleep 10

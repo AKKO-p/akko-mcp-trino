@@ -289,16 +289,17 @@ extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []
 
-# Measured on 0.8.6: about 135Mi at rest and under load, 320Mi with four answers of very wide
-# cells at once; one CPU serves about 375 calls/s that never reach Trino. 512Mi leaves room for
-# such answers. For production, 250m/384Mi requested and 768Mi at most (ci/production-values.yaml).
+# Measured: about 70 to 135Mi at rest and under load; answers of very wide cells (about 1.4 MB
+# a row) take memory while they are read: a 512Mi pod held 4 at once and was OOM-killed by 8,
+# a 768Mi pod held 12. One CPU serves about 375 calls/s that never reach Trino. A limit reserves
+# nothing; the requests do. For production, 250m/384Mi requested (ci/production-values.yaml).
 resources:
   requests:
     cpu: 100m
     memory: 192Mi
   limits:
     cpu: "1"
-    memory: 512Mi
+    memory: 768Mi
 
 # /health never touches Trino, so a slow Trino cannot get the server restarted.
 livenessProbe:

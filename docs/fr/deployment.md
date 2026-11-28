@@ -137,8 +137,9 @@ Une chart Helm est livrée dans [`charts/akko-mcp-trino/`](../../charts/akko-mcp
 défaut, elle lance le serveur avec la vérification du token active et le mode `jwt`. Le pod tourne
 sans root, avec un système de fichiers racine en lecture seule, et tourne aussi sous l'UID
 arbitraire d'OpenShift. Les secrets sont lus dans un Secret existant. La chart peut aussi ajouter
-une autorité de certification interne, un Ingress, une Route OpenShift, une NetworkPolicy et un
-PodDisruptionBudget.
+une autorité de certification interne, un Ingress, une Route OpenShift, une NetworkPolicy, un
+PodDisruptionBudget et un HorizontalPodAutoscaler. N'importe quel réplica répond à n'importe quel
+client, et un pod s'arrête sans couper un appel : voir [Plusieurs instances et dimensionnement](scaling.md).
 
 `helm template` échoue sur un réglage qui ne peut pas fonctionner, comme un réglage que le
 serveur refuserait au démarrage. Un réglage qui fonctionne mais laisse quelque chose ouvert, comme
