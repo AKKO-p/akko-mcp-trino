@@ -236,12 +236,20 @@ class CallGate:
             self._active.pop(id(call), None)
         self._in_flight()
 
-    def cancel_all(self) -> None:
-        """Cancel the Trino queries of every call in flight (see `cancel_call`)."""
+    def cancel_all(self, wait: float = 0.0) -> None:
+        """Cancel the Trino queries of every call in flight (see `cancel_call`). With
+        ``wait`` above 0, return once their cancels are sent to Trino, or ``wait`` seconds in
+        all have passed: a server that stops cancels before the process ends."""
         with self._lock:
             calls = list(self._active.values())
         for call in calls:
             cancel_call(call)
+        if wait <= 0:
+            return
+        end = time.monotonic() + wait
+        for call in calls:
+            if call.cancellation is not None:
+                call.cancellation.wait(max(0.0, end - time.monotonic()))
 
     async def run(
         self, call: ToolCall, principal: Any, body: Callable[[], Any], is_async: bool

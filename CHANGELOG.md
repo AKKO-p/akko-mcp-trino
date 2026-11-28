@@ -25,6 +25,8 @@ All notable changes to this project are documented here. The format follows
 - The page [Several instances and sizing](docs/en/scaling.md), in English and French: protocol revisions and affinity, sizing a replica and Trino, the clean stop, upgrades, autoscaling, what is still lost.
 
 ### Changed
+- A stop over HTTP cancels the Trino queries of the calls still running through `CallGate.cancel_all`, the one cancellation of the tool calls, and waits up to `TRINO_REQUEST_TIMEOUT_SECONDS` for the cancels to be sent; the Trino client no longer keeps a cancellation of its own.
+- The Deployments of the Helm checks (`integration/helm/fixtures*.yaml`) keep 2 old ReplicaSets (`revisionHistoryLimit`), where Kubernetes keeps 10.
 - `/ready` answers `{"status":"error","reason":"<code>"}` when Trino is not ready, never the exception, whose text named the host and port of Trino and what its driver said: `trino_starting`, `trino_unavailable`, `trino_auth_failed`, `trino_permission_denied`, `trino_query_failed`, `trino_http_error`, `trino_tls_failed`, `trino_timeout`, `trino_unreachable`, `identity_refused` or `trino_error`. The exception goes to the server's log, once each time the reason changes, and so does the return to ready.
 - The readiness probe's queries (`SELECT 1` in `impersonation` and `service`) are no longer counted in `mcp_trino_queries_total`, `mcp_trino_query_errors_total` and `mcp_trino_query_duration_seconds`; they have their own counter.
 - An extension's field (`AuditEvent.extra`) never takes the place of a field of the core's line: it is dropped and counted in `extra_dropped`, as `fingerprint-audit` already did for its own fields.

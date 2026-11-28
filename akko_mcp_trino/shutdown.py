@@ -12,7 +12,7 @@ it has. So, on SIGTERM:
 2. Then it stops accepting connections, closes the idle ones, and gives the calls in flight
    ``MCP_SHUTDOWN_TIMEOUT_SECONDS`` to end (uvicorn's graceful shutdown).
 3. Past that, the calls still running are stopped and their Trino queries are cancelled in
-   Trino (`TrinoClient.stop_queries`), before the process ends: none is left to run until
+   Trino (`CallGate.cancel_all`), before the process ends: none is left to run until
    Trino's own limit. The grace period must cover the three: the chart computes it.
 
 A second SIGTERM, or SIGINT (Ctrl+C), stops at once, as uvicorn does.

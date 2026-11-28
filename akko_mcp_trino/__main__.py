@@ -39,6 +39,7 @@ from .config import (
 )
 from .context import ContextProvider, ContextSetup
 from .context.loading import close_providers, load_providers
+from .execution import CallGate
 from .extensions import Extension, extension_names, load_extensions
 from .health import build_health_app
 from .logs import configure_logging
@@ -278,8 +279,11 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         for setup in started:
             setup.close()
 
+    # One gate for every tool call: its cancel_all is what a stop over HTTP calls.
+    gate = CallGate.from_config(config, metrics)
     mcp, client = build_server(
         config,
+        gate=gate,
         extra_tool_registrars=tool_registrars({"MCP_TOOL_PLUGINS": config.tool_plugins}),
         metrics=metrics,
         audit=audit,
@@ -305,7 +309,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         auth_provider = build_auth(config, _audiences(extensions), metrics.jwks_fetched)
         for warning in config.warnings():
             log.warning(warning)
-        _serve(config, mcp, client, auth_provider, extensions, metrics, audit, close_context)
+        _serve(config, mcp, client, auth_provider, extensions, metrics, audit, close_context, gate)
     finally:
         close_context()
 
@@ -319,8 +323,10 @@ def _serve(  # pragma: no cover - process glue, proven by running it
     metrics: Metrics,
     audit: LoggingAudit,
     on_shutdown: Callable[[], None],
+    gate: CallGate,
 ) -> None:
-    """Serve on the configured transport until the server stops."""
+    """Serve on the configured transport until the server stops; over HTTP, a stop cancels
+    the Trino queries of the calls still running through ``gate``."""
     log = logging.getLogger(__name__)
     # In JSON, uvicorn's own lines go through the root handler too, in the same format.
     log_config: Any = None if config.log_format == "json" else uvicorn.config.LOGGING_CONFIG
@@ -370,7 +376,7 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         on_shutdown=on_shutdown,
         audit=audit,
         metrics=metrics,
-        on_stop=client.stop_queries,
+        on_stop=lambda: gate.cancel_all(wait=config.trino_request_timeout),
     )
     log.info(
         "serving transport=%s port=%d auth=%s strict=%s identity=%s extensions=%s",

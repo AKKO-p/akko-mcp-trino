@@ -8,6 +8,7 @@ kind: Deployment
 metadata:
   name: keycloak
 spec:
+  revisionHistoryLimit: 2
   replicas: 1
   selector:
     matchLabels: {app: keycloak}
@@ -70,6 +71,7 @@ kind: Deployment
 metadata:
   name: trino
 spec:
+  revisionHistoryLimit: 2
   replicas: 1
   selector:
     matchLabels: {app: trino}

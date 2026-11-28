@@ -6,6 +6,7 @@ kind: Deployment
 metadata:
   name: trino-test
 spec:
+  revisionHistoryLimit: 2
   replicas: 1
   selector:
     matchLabels: {app: trino-test}
@@ -43,6 +44,7 @@ kind: Deployment
 metadata:
   name: jwks-test
 spec:
+  revisionHistoryLimit: 2
   replicas: 1
   selector:
     matchLabels: {app: jwks-test}
