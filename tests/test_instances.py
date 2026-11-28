@@ -551,7 +551,8 @@ def test_ctrl_c_stops_at_once_without_the_delay():
 def test_sigterm_without_a_delay_closes_connections_and_stops_at_once():
     server = _server_object(0)
     server.handle_exit(signal.SIGTERM, None)
-    assert server.should_exit and server._drain.closing()
+    assert server._drain.closing()
+    _until(lambda: server.should_exit, seconds=5)
 
 
 def test_sigterm_serves_the_delay_then_stops_and_a_second_one_stops_at_once():

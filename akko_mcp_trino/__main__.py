@@ -254,6 +254,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         log.warning(DROPPED_NOTICE)
 
     logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines carry request URLs
+    # Without a session, the SDK writes "Terminating session: None" at INFO for every request.
+    logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
     metrics = Metrics()

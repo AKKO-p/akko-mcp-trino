@@ -28,6 +28,7 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+import time
 from types import FrameType
 from typing import Any, Awaitable, Callable, MutableMapping
 
@@ -94,20 +95,23 @@ class _Server(uvicorn.Server):
         self._drain, self._delay = drain, delay
 
     def handle_exit(self, sig: int, frame: FrameType | None) -> None:
+        # A signal handler: it runs between two bytecodes of the main thread, which may be
+        # writing a log line. It sets flags and starts a thread, and never logs: a write to
+        # stderr from here, inside one under way, fails and could leave the stop unscheduled.
         if sig != signal.SIGTERM or self._drain.closing():
             super().handle_exit(sig, frame)
             return
         self._drain.begin()
+        stop = threading.Thread(target=self._stop_later, args=(sig, frame), daemon=True)
+        stop.start()
+
+    def _stop_later(self, sig: int, frame: FrameType | None) -> None:
         log.info(
             "SIGTERM: serving %g s more, each answer closing its connection, then stopping",
             self._delay,
         )
-        if self._delay <= 0:
-            super().handle_exit(sig, frame)
-            return
-        stop = threading.Timer(self._delay, super().handle_exit, (sig, frame))
-        stop.daemon = True
-        stop.start()
+        time.sleep(self._delay)
+        super().handle_exit(sig, frame)
 
 
 def _keep_event_streams_on_sigterm() -> None:
