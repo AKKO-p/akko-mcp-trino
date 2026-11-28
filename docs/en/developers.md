@@ -42,6 +42,7 @@ Every file in `akko_mcp_trino/` has one responsibility and its tests, in `tests/
 | `otel.py` | the OpenTelemetry variable that must not stop the server |
 | `sql_guard.py` | identifier validation, the read-only check on the AST |
 | `tools.py`, `plugins.py` | the nine tools and the `ToolContext`, loading tool plugins |
+| `execution.py` | how a call runs: rate limits, the bound on calls at once (`busy`), the budget counted from arrival, the cancellation of a call's queries |
 | `trino_client.py` | the Trino connection, the identity modes (`jwt`, `impersonation`, `oauth2`, `service` in the core) and the time budgets |
 | `token_exchange.py` | OAuth 2.0 Token Exchange (RFC 8693): a token for Trino in exchange for the caller's |
 | `health.py`, `metrics.py` | `/health`, `/ready` and `/metrics`; the Prometheus counters |

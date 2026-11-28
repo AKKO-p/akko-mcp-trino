@@ -26,7 +26,7 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 | `TRINO_SOURCE` | the source Trino records for every query (`X-Trino-Source`) | the server name |
 | `TRINO_HTTP_SCHEME` | `http` or `https`; a password is never sent over `http` | `http` |
 | `TRINO_VERIFY` | TLS verification: `true`, `false`, or the path of a CA bundle to check Trino's TLS chain against. A value such as `1`, `0`, `yes` or `no` is a startup error, and so it is for `TRINO_TOKEN_EXCHANGE_VERIFY` | `true` |
-| `TRINO_REQUEST_TIMEOUT_SECONDS` | timeout of one HTTP request of the Trino client | `30` |
+| `TRINO_REQUEST_TIMEOUT_SECONDS` | timeout of one HTTP request of the Trino client. A query with a time budget waits no longer than that budget for one request, and makes only the attempts that fit in it (3 at most): a Trino that accepts connections and never answers costs the budget, not three times this timeout | `30` |
 | `TRINO_IDENTITY_MODE` | who the server is for Trino: `jwt`, `impersonation`, `oauth2` or `service` (see [Identity](identity.md)). An extension may add others; an unknown mode is a startup error | `jwt` |
 | `TRINO_TOKEN_EXCHANGE_URL` | `jwt`: the identity provider's token endpoint (https only) | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_CLIENT_ID`, `TRINO_TOKEN_EXCHANGE_CLIENT_SECRET` | `jwt`: this server's confidential client at the identity provider, sent with Basic authentication. `--check` never prints the secret | none (required in `jwt`) |
@@ -40,7 +40,7 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 |---|---|---|
 | `TRINO_MAX_ROWS` | result cap, at least 1. The server reads one more row to say whether the answer was `truncated`. Also the size of one page of a listing | `100` |
 | `TRINO_QUERY_TIMEOUT_SECONDS` | time budget of one query: past it, the server cancels the query in Trino. `0` leaves the limit to Trino | `60` |
-| `MCP_CALL_TIMEOUT_SECONDS` | time budget of one tool call, every query of the call included. Past it, no query starts, the running query is cancelled and the agent gets an error. `0` sets no budget | `120` |
+| `MCP_CALL_TIMEOUT_SECONDS` | time budget of one tool call, every query of the call included, counted from the call's arrival. Past it, no query starts, the running query is cancelled and the agent gets an error, within half a second, whatever the call still waits on. `0` sets no budget | `120` |
 | `MCP_MAX_SQL_CHARS` | longest statement `execute_query` and `explain_query` read, in characters, at least 1000. A longer one is refused (`invalid_argument`) before it is parsed | `100000` |
 | `MCP_MAX_SQL_NESTING` | deepest nesting of round and square brackets in a statement of `execute_query` and `explain_query`, at least 8. Brackets in a string, a quoted name or a comment do not count. A deeper statement is refused (`invalid_argument`) before it is parsed: a cheap first refusal, the parse deadline below bounds the rest | `32` |
 | `MCP_MAX_RESULT_BYTES` | most JSON bytes in one `execute_query` answer, at least 1000. Rows are added in order while the answer stays within it; the first that would not fit, and those after it, are left out (`truncated` true, `truncated_reason` `bytes`). It measures the text the tool returns | `1048576` |
@@ -49,6 +49,23 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 | `MCP_CLEAN_CELLS` | `true`: the text values of the rows of `execute_query`, of the `sample` of `describe_table` and of the `min` and `max` of `profile_table` are cleaned of control, format and separator characters as comments are (newline and tab stay), text inside an array, a map or a row included, before `MCP_MAX_CELL_CHARS` applies; `cleaned_columns` (`"cleaned"` in `profile_table`) says what was cleaned. `false`: the values are served as Trino returns them. Off by default, because some of these characters are legitimate and only hidden text is removed (see [Security](security.md#the-statements-an-agent-may-send)) | `false` |
 | `MCP_SQL_PARSE_SECONDS` | time, in seconds, a worker process has to parse and check one statement of `execute_query` or `explain_query`, above 0 and 300 at most. Past it, the worker is killed and replaced and the call refused (`time_budget`); a call that has not had its turn and a free worker within it is refused too, so one call waits at most twice this time: for its turn and a worker, then for its answer | `2` |
 | `MCP_SQL_PARSE_WORKERS` | number of worker processes that parse the statements, at least 1, started on first use. Each caller has one statement checked at a time, so it holds one worker at most; a second call meanwhile waits its turn, and is refused (`busy`) if its turn has not come within `MCP_SQL_PARSE_SECONDS`. Calls without a verified caller count as the configured Trino account and share one such turn | `2` |
+
+## Calls at once and rate limits
+
+Every tool call runs through the same gate: the rate limits first, then a slot among the calls
+at once, then the call's budget. A call the gate refuses runs nothing: the agent receives an
+MCP tool error (`isError: true`) whose text is `{"error", "kind", "hint"}`, `kind` being `busy`
+or `rate_limited` (with `retry_after_seconds`), and the audit writes a `refused` line (see
+[Operations](operations.md#a-refused-request)). The limits are kept in the memory of each
+process: read [Security](security.md#rate-limits) for what that means with several replicas.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MCP_MAX_CONCURRENT_CALLS` | tool calls one server process runs at once, from 1 to 1024, each in a thread of its own. Past them, a call is refused `busy` at once, never queued. A call answered at its deadline keeps its slot until its thread really ends | `32` |
+| `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | calls a minute each caller may make, `0` for no limit. The caller is the verified subject; without one, in `service` mode, every call counts as `TRINO_USER`, and otherwise as one shared caller | `600` |
+| `MCP_RATE_LIMIT_CALLER_BURST` | calls a caller may make at once before the rate applies, from 1 to 1000000 | `60` |
+| `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | calls a minute each client application may make, whoever its user, `0` for no limit. The application is the verified `client_id` of the token (`MCP_JWT_CLIENT_CLAIMS`); a call without one has no such limit. Off by default: every user of one desktop host may share its `client_id` | `0` |
+| `MCP_RATE_LIMIT_CLIENT_BURST` | calls an application may make at once before the rate applies, from 1 to 1000000 | `600` |
 
 ## Listings and search
 
@@ -92,6 +109,8 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 |---|---|---|
 | `MCP_TRANSPORT` | `streamable-http`, `sse` or `stdio` | `streamable-http` |
 | `MCP_PORT`, `MCP_HEALTH_PORT` | listening ports, HTTP transports only | `3000`, `3001` |
+| `MCP_READY_TIMEOUT_SECONDS` | the most seconds `/ready` waits for Trino, above 0; past it, `/ready` answers `trino_timeout`. The probe runs in a thread of its own, one at a time, so `/health` never waits on Trino. Keep it under the readiness probe's `timeoutSeconds` (5 in the chart) | `3` |
+| `MCP_READY_CACHE_SECONDS` | how long the answer of `/ready` is kept, 0 or more: frequent probes do not each reach Trino. `0` probes on every request | `5` |
 | `MCP_SERVER_NAME` | name announced to hosts | `trino-mcp` |
 | `MCP_USER_TOKEN` | stdio only: the user's access token, verified like a bearer header | none (required when `MCP_AUTH_REQUIRED=true`) |
 

@@ -27,7 +27,7 @@ fini : `nan` et `inf` sont des erreurs de démarrage.
 | `TRINO_SOURCE` | la source que Trino enregistre pour chaque requête (`X-Trino-Source`) | le nom du serveur |
 | `TRINO_HTTP_SCHEME` | `http` ou `https` ; un mot de passe ne circule jamais en `http` | `http` |
 | `TRINO_VERIFY` | vérification TLS : `true`, `false`, ou le chemin d'un paquet d'autorités avec lequel la chaîne TLS de Trino est vérifiée. Une valeur comme `1`, `0`, `yes` ou `no` est une erreur de démarrage, de même pour `TRINO_TOKEN_EXCHANGE_VERIFY` | `true` |
-| `TRINO_REQUEST_TIMEOUT_SECONDS` | délai d'une requête HTTP du client Trino | `30` |
+| `TRINO_REQUEST_TIMEOUT_SECONDS` | délai d'une requête HTTP du client Trino. Une requête qui a un budget de temps n'attend pas une réponse plus longtemps que ce budget, et ne fait que les tentatives qui y tiennent (3 au plus) : un Trino qui accepte les connexions sans jamais répondre coûte le budget, pas trois fois ce délai | `30` |
 | `TRINO_IDENTITY_MODE` | qui est le serveur pour Trino : `jwt`, `impersonation`, `oauth2` ou `service` (voir [Identité](identity.md)). Une extension peut en ajouter d'autres ; un mode inconnu est une erreur de démarrage | `jwt` |
 | `TRINO_TOKEN_EXCHANGE_URL` | `jwt` : l'endpoint de token de l'identity provider (https seulement) | aucune (obligatoire en `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_CLIENT_ID`, `TRINO_TOKEN_EXCHANGE_CLIENT_SECRET` | `jwt` : le client confidentiel de ce serveur auprès de l'identity provider, envoyé par authentification Basic. `--check` n'affiche jamais le secret | aucun (obligatoires en `jwt`) |
@@ -41,7 +41,7 @@ fini : `nan` et `inf` sont des erreurs de démarrage.
 |---|---|---|
 | `TRINO_MAX_ROWS` | plafond de résultat, au moins 1. Le serveur lit une ligne de plus pour dire si la réponse a été coupée (`truncated`). C'est aussi la taille d'une page de liste | `100` |
 | `TRINO_QUERY_TIMEOUT_SECONDS` | budget de temps d'une requête : au-delà, le serveur annule la requête dans Trino. `0` laisse la limite à Trino | `60` |
-| `MCP_CALL_TIMEOUT_SECONDS` | budget de temps d'un appel de tool, toutes ses requêtes comprises. Au-delà, aucune requête ne démarre, la requête en cours est annulée et l'agent reçoit une erreur. `0` ne pose aucun budget | `120` |
+| `MCP_CALL_TIMEOUT_SECONDS` | budget de temps d'un appel de tool, toutes ses requêtes comprises, compté dès l'arrivée de l'appel. Au-delà, aucune requête ne démarre, la requête en cours est annulée et l'agent reçoit une erreur, à une demi-seconde près, quoi que l'appel attende encore. `0` ne pose aucun budget | `120` |
 | `MCP_MAX_SQL_CHARS` | longueur maximale, en caractères, d'une instruction que lisent `execute_query` et `explain_query`, au moins 1000. Une instruction plus longue est refusée (`invalid_argument`) avant d'être analysée | `100000` |
 | `MCP_MAX_SQL_NESTING` | profondeur maximale des parenthèses et des crochets imbriqués dans une instruction de `execute_query` et `explain_query`, au moins 8. Ceux d'une chaîne, d'un nom entre guillemets ou d'un commentaire ne comptent pas. Une instruction plus profonde est refusée (`invalid_argument`) avant d'être analysée : un premier refus peu coûteux, le délai d'analyse ci-dessous borne le reste | `32` |
 | `MCP_MAX_RESULT_BYTES` | nombre maximal d'octets de JSON dans une réponse d'`execute_query`, au moins 1000. Les lignes s'ajoutent dans l'ordre tant que la réponse tient ; la première qui ne tiendrait pas, et celles d'après, sont écartées (`truncated` vrai, `truncated_reason` `bytes`). La mesure porte sur le texte que le tool rend | `1048576` |
@@ -50,6 +50,25 @@ fini : `nan` et `inf` sont des erreurs de démarrage.
 | `MCP_CLEAN_CELLS` | `true` : les valeurs texte des lignes d'`execute_query`, du `sample` de `describe_table` et des `min` et `max` de `profile_table` sont débarrassées des caractères de contrôle, de format et de séparation comme les commentaires (le saut de ligne et la tabulation restent), y compris le texte d'un tableau, d'une map ou d'une row, avant que `MCP_MAX_CELL_CHARS` s'applique ; `cleaned_columns` (`"cleaned"` dans `profile_table`) dit ce qui a été nettoyé. `false` : les valeurs sont rendues telles que Trino les renvoie. Désactivé par défaut, parce que certains de ces caractères sont légitimes et que seul le texte caché disparaît (voir [Sécurité](security.md#les-instructions-quun-agent-peut-envoyer)) | `false` |
 | `MCP_SQL_PARSE_SECONDS` | temps, en secondes, dont dispose un processus d'analyse pour analyser et contrôler une instruction de `execute_query` ou `explain_query`, plus de 0 et 300 au plus. Au-delà, le processus est tué et remplacé et l'appel refusé (`time_budget`) ; un appel qui n'a pas eu son tour et un processus libre dans ce délai est refusé aussi, si bien qu'un appel attend au plus deux fois ce délai : son tour et un processus, puis sa réponse | `2` |
 | `MCP_SQL_PARSE_WORKERS` | nombre de processus qui analysent les instructions, au moins 1, démarrés au premier usage. Chaque appelant fait analyser une instruction à la fois, si bien qu'il n'occupe qu'un processus au plus ; un second appel pendant ce temps attend son tour, et il est refusé (`busy`) si son tour n'est pas venu dans `MCP_SQL_PARSE_SECONDS`. Les appels sans appelant vérifié comptent pour le compte Trino configuré et partagent ce même tour | `2` |
+
+## Appels simultanés et limites de débit
+
+Chaque appel de tool passe par la même porte : les limites de débit d'abord, puis une place
+parmi les appels simultanés, puis le budget de l'appel. Un appel que la porte refuse
+n'exécute rien : l'agent reçoit une erreur de tool MCP (`isError: true`) dont le texte est
+`{"error", "kind", "hint"}`, `kind` valant `busy` ou `rate_limited` (avec
+`retry_after_seconds`), et l'audit écrit une ligne `refused` (voir
+[Exploitation](operations.md#une-requête-refusée)). Les limites sont tenues dans la mémoire de
+chaque processus : lire [Sécurité](security.md#limites-de-débit) pour ce que cela implique à
+plusieurs réplicas.
+
+| Variable | Rôle | Défaut |
+|---|---|---|
+| `MCP_MAX_CONCURRENT_CALLS` | appels de tools qu'un processus du serveur exécute à la fois, de 1 à 1024, chacun dans un fil à lui. Au-delà, un appel est refusé `busy` aussitôt, jamais mis en file. Un appel qui a répondu à son échéance garde sa place jusqu'à ce que son fil se termine vraiment | `32` |
+| `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | appels par minute permis à chaque appelant, `0` pour aucune limite. L'appelant est le sujet vérifié ; sans lui, en mode `service`, chaque appel compte pour `TRINO_USER`, et sinon pour un même appelant partagé | `600` |
+| `MCP_RATE_LIMIT_CALLER_BURST` | appels qu'un appelant peut faire d'un coup avant que le débit s'applique, de 1 à 1000000 | `60` |
+| `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | appels par minute permis à chaque application cliente, quel que soit son utilisateur, `0` pour aucune limite. L'application est le `client_id` vérifié du jeton (`MCP_JWT_CLIENT_CLAIMS`) ; un appel sans lui n'a pas cette limite. Désactivée par défaut : tous les utilisateurs d'un même hôte de bureau peuvent partager son `client_id` | `0` |
+| `MCP_RATE_LIMIT_CLIENT_BURST` | appels qu'une application peut faire d'un coup avant que le débit s'applique, de 1 à 1000000 | `600` |
 
 ## Listes et recherche
 
@@ -94,6 +113,8 @@ démarrer.
 |---|---|---|
 | `MCP_TRANSPORT` | `streamable-http`, `sse` ou `stdio` | `streamable-http` |
 | `MCP_PORT`, `MCP_HEALTH_PORT` | ports d'écoute, transports HTTP seulement | `3000`, `3001` |
+| `MCP_READY_TIMEOUT_SECONDS` | le plus de secondes que `/ready` attend Trino, plus de 0 ; au-delà, `/ready` répond `trino_timeout`. La sonde tourne dans un fil à elle, une à la fois, si bien que `/health` n'attend jamais Trino. À garder sous le `timeoutSeconds` de la sonde de disponibilité (5 dans la chart) | `3` |
+| `MCP_READY_CACHE_SECONDS` | combien de temps la réponse de `/ready` est gardée, 0 ou plus : des sondes fréquentes n'interrogent pas toutes Trino. `0` interroge Trino à chaque requête | `5` |
 | `MCP_SERVER_NAME` | nom annoncé aux MCP hosts | `trino-mcp` |
 | `MCP_USER_TOKEN` | stdio seulement : le token d'accès de l'utilisateur, vérifié comme un en-tête bearer | aucun (obligatoire quand `MCP_AUTH_REQUIRED=true`) |
 

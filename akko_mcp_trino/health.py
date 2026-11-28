@@ -5,6 +5,13 @@ downstream would restart every pod the moment Trino hiccups, turning a partial
 outage into a total one. /ready checks Trino the way the identity mode can (a bounded
 `SELECT 1` in the core's `service` mode). /metrics is exposed when a metrics registry is supplied.
 
+Nothing /ready does blocks the event loop /health answers on: the probe of Trino runs in a
+thread of its own (`ReadinessProbe`), one at a time, waited for ``MCP_READY_TIMEOUT_SECONDS``
+at most (its queries and requests are bounded by the same time); past it, /ready answers
+``trino_timeout`` while the probe ends on its own. Its answer is kept
+``MCP_READY_CACHE_SECONDS``, so frequent probes do not each reach Trino. A Trino that accepts
+connections and never answers makes the pod not ready, never restarted.
+
 The health port answers anyone who reaches it, without a token: a failed /ready says why
 in a short code (``readiness_code``), never the exception, whose text names the address of
 Trino and what its driver said. The exception goes to the server's log, once each time the
@@ -14,10 +21,14 @@ probes have their own counter, by result (``mcp_trino_ready_checks_total``).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import ssl
-from typing import Any, Iterator
+import threading
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
+from typing import Any, Callable, Iterator, Optional
 
 import httpx
 import trino.exceptions
@@ -26,6 +37,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
+from .config import DEFAULT_READY_CACHE_SECONDS, DEFAULT_READY_TIMEOUT_SECONDS
 from .trino_client import TrinoClient, TrinoNotReady
 
 log = logging.getLogger(__name__)
@@ -108,12 +120,78 @@ def readiness_code(exc: BaseException) -> str:
     return "trino_error"
 
 
-def build_health_app(client: TrinoClient, metrics: Any = None) -> Starlette:
+class ReadinessProbe:
+    """Whether Trino is ready, asked out of the event loop: one probe at a time in a thread of
+    its own (``TrinoClient.ping``, bounded by ``timeout``), waited for ``timeout`` seconds at
+    most, its answer kept ``cache_seconds``. A probe still running past ``timeout`` answers
+    ``trino_timeout``, and no other starts until it ends: a Trino that never answers holds one
+    thread, never more."""
+
+    def __init__(
+        self,
+        client: TrinoClient,
+        timeout: float = DEFAULT_READY_TIMEOUT_SECONDS,
+        cache_seconds: float = DEFAULT_READY_CACHE_SECONDS,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        """Keep the client and the bounds; nothing probes Trino before ``check``."""
+        self._client, self._timeout = client, timeout
+        self._cache, self._clock = cache_seconds, clock
+        self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcp-ready")
+        # Reentrant: a probe that ended before its callback is added runs it here, at once.
+        self._lock = threading.RLock()
+        self._pending: Optional[Future] = None
+        self._last: Optional[tuple[float, str, Optional[BaseException]]] = None
+
+    def _probe(self) -> tuple[str, Optional[BaseException]]:
+        try:
+            self._client.ping(self._timeout)
+        except Exception as exc:  # noqa: BLE001 - any failure is a reason not to be ready
+            return readiness_code(exc), exc
+        return READY, None
+
+    def _ended(self, done: Future) -> None:
+        code, exc = done.result()  # _probe raises nothing
+        with self._lock:
+            self._last = (self._clock(), code, exc)
+            self._pending = None
+
+    async def check(self) -> tuple[str, Optional[BaseException]]:
+        """``ready``, or the code of the reason Trino is not, with the exception behind it."""
+        with self._lock:
+            last = self._last
+            if last is not None and self._clock() - last[0] < self._cache:
+                return last[1], last[2]
+            pending = self._pending
+            if pending is None:
+                pending = self._pending = self._thread.submit(self._probe)
+                pending.add_done_callback(self._ended)
+        if pending.done():
+            return pending.result()
+        try:
+            return await asyncio.wait_for(
+                asyncio.shield(asyncio.wrap_future(pending)), self._timeout
+            )
+        except asyncio.TimeoutError:
+            late = TimeoutError(f"Trino did not answer within {self._timeout:g} s")
+            with self._lock:
+                self._last = (self._clock(), "trino_timeout", late)
+            return "trino_timeout", late
+
+
+def build_health_app(
+    client: TrinoClient,
+    metrics: Any = None,
+    *,
+    timeout: float = DEFAULT_READY_TIMEOUT_SECONDS,
+    cache_seconds: float = DEFAULT_READY_CACHE_SECONDS,
+) -> Starlette:
     """The health app: ``/health`` never touches Trino, ``/ready`` checks Trino
-    (``TrinoClient.ping``) and answers a code when it is not ready, ``/metrics`` when
-    metrics are given.
+    (``TrinoClient.ping``, by a `ReadinessProbe` of ``timeout`` and ``cache_seconds``) and
+    answers a code when it is not ready, ``/metrics`` when metrics are given.
     """
     last = [READY]
+    probe = ReadinessProbe(client, timeout, cache_seconds)
 
     def observe(result: str, exc: BaseException | None = None) -> None:
         if metrics is not None:
@@ -130,13 +208,10 @@ def build_health_app(client: TrinoClient, metrics: Any = None) -> Starlette:
         return JSONResponse({"status": "ok"})
 
     async def ready(_request):
-        try:
-            client.ping()
-        except Exception as exc:  # noqa: BLE001 - any failure is a reason not to be ready
-            code = readiness_code(exc)
-            observe(code, exc)
+        code, exc = await probe.check()
+        observe(code, exc)
+        if code != READY:
             return JSONResponse({"status": "error", "reason": code}, status_code=503)
-        observe(READY)
         return JSONResponse({"status": READY})
 
     routes = [Route("/health", health), Route("/ready", ready)]

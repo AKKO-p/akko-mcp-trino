@@ -24,8 +24,14 @@ A call may have a time budget (``MCP_CALL_TIMEOUT_SECONDS``): every Trino query
 it runs draws on it, and so does a plugin's request to its own backend
 (``time_allowed``). A call that runs out of it answers an error, never what it
 had gathered so far, nor an answer that came past its deadline.
+
+Every call runs through the server's gate (`akko_mcp_trino.execution.CallGate`): rate
+limits, a bound on the calls at once, its budget counted from its arrival whatever its
+thread waits on, and its Trino queries cancelled when the client leaves. A call the gate
+refuses leaves one ``refused`` audit line, never a ``tool_call`` one.
 """
 
+import asyncio
 import datetime as dt
 import decimal
 import functools
@@ -43,6 +49,7 @@ from mcp.types import ToolAnnotations
 from .audit import (
     DEFAULT_AUDIT_MAX_NAMES,
     AuditEvent,
+    RefusalEvent,
     bind_call,
     current_call,
     current_client_ip,
@@ -93,6 +100,7 @@ from .errors import (
     explain_error,
     metadata_view_error,
 )
+from .execution import LATE, CallGate, Refusal, default_gate
 from .identity import current_principal, current_subject
 from .parse_pool import ParsePool, ParseRefused, shared_pool
 from .search import search
@@ -196,9 +204,14 @@ def _error_of(out: Any) -> Optional[str]:
     return None
 
 
+# The audit code of a call whose client stopped waiting for it.
+CANCELLED = "cancelled"
+
+
 class _Call:
     """One tool call: request id (the edge's, or a fresh one), record bound with its time
-    budget, clock started."""
+    budget, clock started. Its line is a ``tool_call``, or a ``refused`` one when the gate
+    refused it (``refused``)."""
 
     def __init__(
         self, audit: Any, tool: str, budget_seconds: float, max_names: int, identity_mode: str
@@ -211,7 +224,39 @@ class _Call:
         self._rid = None if current_request_id() else set_current_request_id(uuid.uuid4().hex)
         self.call, self._token = bind_call(self._tool, self._budget, self._max_names)
         self.ok, self.error = True, ""
+        self.refused = ""
         return self
+
+    def _event(self) -> Any:
+        """The audit line of the call: refused by the gate, or run."""
+        principal = current_principal()
+        if self.refused:
+            return RefusalEvent(
+                request_id=current_request_id() or "",
+                reason=self.refused,
+                status=0,
+                client_ip=current_client_ip(),
+                subject=principal.subject if principal else "",
+                client_id=principal.client_id if principal else "",
+                tool=self._tool,
+            )
+        return AuditEvent(
+            request_id=current_request_id() or "",
+            tool=self._tool,
+            subject=principal.subject if principal else "",
+            ok=self.ok,
+            error=self.error,
+            duration_ms=int((time.perf_counter() - self._start) * 1000),
+            call=self.call,
+            principal=principal,
+            client_id=principal.client_id if principal else "",
+            mcp_client=current_mcp_client(),
+            client_ip=current_client_ip(),
+            identity_mode=self._identity_mode,
+            trino_user=self.call.trino_user,
+            query_ids=tuple(self.call.query_ids),
+            query_ids_cut=self.call.query_ids_cut,
+        )
 
     def returned(self, out: Any) -> Any:
         """What the agent receives: the tool's answer, or an error once the call ran out of
@@ -231,30 +276,13 @@ class _Call:
         return out
 
     def __exit__(self, exc_type, exc, tb) -> None:
-        if exc is not None:
+        if isinstance(exc, asyncio.CancelledError):
+            self.ok, self.error = False, CANCELLED
+        elif exc is not None:
             self.ok, self.error = False, error_code(exc)
         try:
             if self._audit is not None:
-                principal = current_principal()
-                self._audit.record(
-                    AuditEvent(
-                        request_id=current_request_id() or "",
-                        tool=self._tool,
-                        subject=principal.subject if principal else "",
-                        ok=self.ok,
-                        error=self.error,
-                        duration_ms=int((time.perf_counter() - self._start) * 1000),
-                        call=self.call,
-                        principal=principal,
-                        client_id=principal.client_id if principal else "",
-                        mcp_client=current_mcp_client(),
-                        client_ip=current_client_ip(),
-                        identity_mode=self._identity_mode,
-                        trino_user=self.call.trino_user,
-                        query_ids=tuple(self.call.query_ids),
-                        query_ids_cut=self.call.query_ids_cut,
-                    )
-                )
+                self._audit.record(self._event())
         finally:
             reset_call(self._token)
             if self._rid is not None:
@@ -269,10 +297,12 @@ def audited(
     budget_seconds: float = 0.0,
     max_names: int = DEFAULT_AUDIT_MAX_NAMES,
     identity_mode: str = "",
+    gate: Optional[CallGate] = None,
 ) -> Callable:
-    """Wrap a tool so that each call is one audited call, due within ``budget_seconds``
-    when above 0, whose record keeps ``max_names`` names a list (``MCP_AUDIT_MAX_NAMES``),
-    and whose line names the server's ``identity_mode`` (``TRINO_IDENTITY_MODE``).
+    """Wrap a tool so that each call is one audited call run through ``gate`` (the
+    process's default gate when None), due within ``budget_seconds`` when above 0, whose
+    record keeps ``max_names`` names a list (``MCP_AUDIT_MAX_NAMES``), and whose line names
+    the server's ``identity_mode`` (``TRINO_IDENTITY_MODE``).
 
     The call gets a request id (the edge's, or a fresh one outside a request),
     a record the tool fills with ``note(...)``, and, when ``audit`` is given,
@@ -280,22 +310,38 @@ def audited(
     code it noted (``tool_error`` when it named none), or from the exception it
     raises (recorded by its code, then re-raised unchanged). A call that ran out
     of its budget, or answered past its deadline, answers an error instead of what it
-    returned. Coroutine tools
-    stay coroutines."""
+    returned, at its deadline whatever the tool still waits on. A call the gate refuses
+    (``busy``, ``rate_limited``) answers an MCP tool error and leaves a `RefusalEvent`; a
+    call whose client stopped waiting has its Trino queries cancelled and its line says
+    ``cancelled``.
+
+    The wrapper is a coroutine function, whatever ``fn``: the SDK awaits it in its event
+    loop, and a synchronous ``fn`` runs in a thread of the gate."""
     tool = name or fn.__name__
-    if inspect.iscoroutinefunction(fn):
-
-        @functools.wraps(fn)
-        async def awrapped(*args, **kwargs):
-            with _Call(audit, tool, budget_seconds, max_names, identity_mode) as call:
-                return call.returned(await fn(*args, **kwargs))
-
-        return awrapped
+    is_async = inspect.iscoroutinefunction(fn)
 
     @functools.wraps(fn)
-    def wrapped(*args, **kwargs):
+    async def wrapped(*args: Any, **kwargs: Any) -> Any:
+        runner = gate if gate is not None else default_gate()
         with _Call(audit, tool, budget_seconds, max_names, identity_mode) as call:
-            return call.returned(fn(*args, **kwargs))
+            body: Callable[[], Any]
+            if is_async:
+
+                async def body() -> Any:
+                    return call.returned(await fn(*args, **kwargs))
+
+            else:
+
+                def body() -> Any:
+                    return call.returned(fn(*args, **kwargs))
+
+            out = await runner.run(call.call, current_principal(), body, is_async)
+            if isinstance(out, Refusal):
+                call.refused = out.reason
+                return out.result()
+            if out is LATE:
+                return call.returned(None)
+            return out
 
     return wrapped
 
@@ -869,7 +915,8 @@ class ToolContext:
     * ``add_describer(fn)`` adds to what ``describe_table`` answers;
     * ``context`` reads the short catalogue description of the tables Trino proves to the
       caller (`akko_mcp_trino.context.reply.ContextReader`), or None without a provider;
-    * ``audit`` is the sink, or None; ``read_only`` the server's mode.
+    * ``audit`` is the sink, or None; ``read_only`` the server's mode;
+    * ``gate`` runs every call of a tool registered here (`akko_mcp_trino.execution.CallGate`).
     """
 
     def __init__(
@@ -883,11 +930,13 @@ class ToolContext:
         page_size: int = DEFAULT_MAX_ROWS,
         audit_max_names: int = DEFAULT_AUDIT_MAX_NAMES,
         identity_mode: str = "",
+        gate: Optional[CallGate] = None,
     ) -> None:
         """Bind the server, the client and the shared machinery; every tool registered
-        here is due within ``call_timeout_seconds`` when above 0, its record keeps
-        ``audit_max_names`` names a list and its line names ``identity_mode``, and a page
-        of a list holds ``page_size`` entries (``TRINO_MAX_ROWS``)."""
+        here is due within ``call_timeout_seconds`` when above 0, runs through ``gate``
+        (the process's default gate when None), its record keeps ``audit_max_names`` names
+        a list and its line names ``identity_mode``, and a page of a list holds
+        ``page_size`` entries (``TRINO_MAX_ROWS``)."""
         self._mcp, self._client = mcp, client
         self.audit = audit
         self.audit_max_names = audit_max_names
@@ -898,6 +947,7 @@ class ToolContext:
         self.note = note
         self.describers: list[Describer] = []
         self.context: Optional[ContextReader] = None
+        self.gate = gate if gate is not None else default_gate()
 
     def add_describer(self, describer: Describer) -> None:
         """Add ``describer`` to ``describe_table``: what it returns is merged into the
@@ -1003,6 +1053,7 @@ class ToolContext:
                     budget_seconds=self.call_timeout_seconds,
                     max_names=self.audit_max_names,
                     identity_mode=self.identity_mode,
+                    gate=self.gate,
                 )
             )
 
@@ -1049,6 +1100,7 @@ def register_query_tools(
     comment_chars: int = DEFAULT_COMMENT_CHARS,
     parser: Optional[ParsePool] = None,
     clean_cells: bool = False,
+    gate: Optional[CallGate] = None,
 ) -> ToolContext:
     """Register the Trino tools on the MCPServer instance `mcp`; return the `ToolContext`
     the server hands to tool plugins.
@@ -1100,7 +1152,8 @@ def register_query_tools(
     With `clean_cells`, the text values of `execute_query`'s rows, of `describe_table`'s
     sample and of `profile_table`'s min and max are cleaned as comments are, and the answer
     names what was cleaned (`MCP_CLEAN_CELLS`); without it, they are served as Trino returns
-    them."""
+    them. Every call runs through `gate` (`MCP_MAX_CONCURRENT_CALLS`, `MCP_RATE_LIMIT_*`; the
+    process's default gate when None)."""
     tools = ToolContext(
         mcp,
         client,
@@ -1110,6 +1163,7 @@ def register_query_tools(
         page_size=max_rows,
         audit_max_names=audit_max_names,
         identity_mode=identity_mode,
+        gate=gate,
     )
     # MCP tool annotations: the listing, describing and explaining tools only read,
     # whatever the settings; execute_query reads only while TRINO_READ_ONLY is true,
@@ -1614,8 +1668,8 @@ def register_query_tools(
             describe_table.__doc__ = (describe_table.__doc__ or "").rstrip() + "\n" + extra + "\n"
     tool("Describe table", governed=True)(describe_table)
 
-    # The calls of profile_table running in this process: a call waiting in Trino holds one
-    # of the threads every tool shares, so past the bound a call answers busy at once.
+    # The calls of profile_table running in this process: a profile is the heaviest read, so
+    # past this bound, lower than the gate's, a call answers busy at once, as the gate does.
     profile_slots = threading.BoundedSemaphore(profile_max_concurrent)
 
     def profile_of(
@@ -1742,7 +1796,7 @@ def register_query_tools(
                 {
                     "error": f"{profile_max_concurrent} profiles already run on this server",
                     "kind": BUSY,
-                    "hint": "Call profile_table again in a few seconds.",
+                    "hint": "Call again in a few seconds.",
                 }
             )
         try:

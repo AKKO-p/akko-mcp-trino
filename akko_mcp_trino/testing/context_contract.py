@@ -1162,7 +1162,10 @@ class _Server:
         bearer = set_current_bearer(_bearer(user))
         request = set_current_request_id(f"gate-{events}")
         try:
-            text = self.tools[tool](**args)
+            # A tool is a coroutine function (0.9.0): awaited as the SDK awaits it, in a copy
+            # of this context, where the caller is bound.
+            answer: Any = self.tools[tool](**args)
+            text = asyncio.run(answer) if inspect.iscoroutine(answer) else answer
         finally:
             reset_current_request_id(request)
             reset_current_bearer(bearer)
@@ -1501,7 +1504,7 @@ class GateContract:
                 mode == "impersonation" if require_select is None else require_select
             ),
         )
-        captured: dict[str, Callable[..., str]] = {}
+        captured: dict[str, Callable[..., Any]] = {}
 
         class _Capture:
             def tool(self, annotations: Any = None, **_: Any) -> Callable[[Callable], Callable]:

@@ -29,6 +29,7 @@ from .audit import (
 )
 from .config import BUILTIN_TOOLS, Config, names_of
 from .context import ContextChain, ContextLoop, ContextProvider, ContextSettings, ContextSetup
+from .execution import CallGate
 from .extensions import Extension
 from .parse_pool import ParsePool
 from .sql_guard import parse_extra_reads
@@ -70,10 +71,10 @@ def instructions_for(config: Config) -> str:
 
 
 class _AuditedServer:
-    """The MCP server as a tool plugin sees it: every tool it adds is audited, and due
-    within the same time budget as a built-in one. The SDK's default for structured
-    output is kept; a plugin may pass ``structured_output=False`` to send its answers
-    once, as text."""
+    """The MCP server as a tool plugin sees it: every tool it adds is audited, runs through
+    the same gate, and is due within the same time budget as a built-in one. The SDK's
+    default for structured output is kept; a plugin may pass ``structured_output=False`` to
+    send its answers once, as text."""
 
     def __init__(
         self,
@@ -82,9 +83,11 @@ class _AuditedServer:
         budget_seconds: float,
         max_names: int,
         identity_mode: str = "",
+        gate: Any = None,
     ) -> None:
         self._mcp, self._audit, self._budget = mcp, audit, budget_seconds
         self._max_names, self._identity_mode = max_names, identity_mode
+        self._gate = gate
         self.names: list[str] = []  # the tools a plugin or an extension added
 
     def tool(self, *args: Any, **kwargs: Any) -> Callable[[Callable], Callable]:
@@ -102,6 +105,7 @@ class _AuditedServer:
                     budget_seconds=self._budget,
                     max_names=self._max_names,
                     identity_mode=self._identity_mode,
+                    gate=self._gate,
                 )
             )
 
@@ -118,6 +122,7 @@ class _AuditedServer:
             budget_seconds=self._budget,
             max_names=self._max_names,
             identity_mode=self._identity_mode,
+            gate=self._gate,
         )
         return self._mcp.add_tool(wrapped, *args, **kwargs)
 
@@ -181,6 +186,7 @@ def build_server(
     extensions: Sequence[Extension] = (),
     context_providers: Sequence[ContextProvider] = (),
     context_started: Callable[[ContextSetup], None] | None = None,
+    gate: CallGate | None = None,
 ) -> Tuple[Any, TrinoClient]:
     """Assemble the server. `mcp_factory` is injectable so assembly can be tested
     without depending on an SDK version. `metrics`, when given, instruments the client;
@@ -193,7 +199,10 @@ def build_server(
     receives them as ``instructions``. `context_providers`, when given, start the context
     loop (one thread) and build the chain the tools read them through; `context_started`
     receives that setup, for whoever must reset the chain or close it
-    (``ContextSetup.close``). Without providers nothing is started."""
+    (``ContextSetup.close``). Without providers nothing is started. Every tool call, a
+    plugin's included, runs through ``gate``, by default the one the configuration sets
+    (``CallGate.from_config``: ``MCP_MAX_CONCURRENT_CALLS``, ``MCP_RATE_LIMIT_*``); whoever
+    must cancel the calls in flight passes their own."""
     problems = config.problems()
     if problems:
         raise ValueError("; ".join(problems))
@@ -208,6 +217,8 @@ def build_server(
     def tags() -> list[str]:
         return [tag for ext in exts for tag in ext.client_tags()]
 
+    if gate is None:
+        gate = CallGate.from_config(config, metrics)
     client = TrinoClient(
         config,
         metrics=metrics,
@@ -267,6 +278,7 @@ def build_server(
         comment_chars=config.comment_chars,
         clean_cells=config.clean_cells,
         parser=ParsePool(config.sql_parse_workers, config.sql_parse_seconds, metrics=metrics),
+        gate=gate,
     )
     plugin_view = _AuditedServer(
         mcp,
@@ -274,6 +286,7 @@ def build_server(
         config.call_timeout_seconds,
         config.audit_max_names,
         config.trino_identity_mode,
+        gate,
     )
     registrars = [r for ext in exts for r in ext.tool_registrars()]
     for registrar in [*registrars, *extra_tool_registrars]:

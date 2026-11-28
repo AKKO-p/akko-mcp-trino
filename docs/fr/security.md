@@ -91,7 +91,8 @@ interrogé, et le refus le montre échappé ; l'antiliant et le liant sans chass
   périphérique nul, et le protocole passe par des tubes qui leur sont propres), ne reçoivent
   aucun réglage du serveur et s'arrêtent avec lui. Le risque qui reste : un appelant authentifié peut occuper un processus pendant le
   délai, une fois à la fois, si bien qu'autant d'appelants qu'il y a de processus peuvent retarder
-  les autres ; des quotas par utilisateur sont prévus.
+  les autres ; la limite de débit par appelant ([plus bas](#limites-de-débit)) borne la fréquence
+  à laquelle un même appelant peut le faire.
 - **Ce qu'un agent lit est borné, et un commentaire est un texte non fiable.** Une réponse
   d'`execute_query` contient au plus `MCP_MAX_RESULT_BYTES` octets de JSON (1 Mio par défaut) et
   une cellule au plus `MCP_MAX_CELL_CHARS` caractères (4000 par défaut), quel que soit son type :
@@ -179,6 +180,38 @@ provider, et retirer tous les pods du service transformerait cette panne en pann
 Un réglage booléen vaut `true` ou `false`, rien d'autre ([Configuration](configuration.md)) : une
 faute de frappe dans `MCP_AUTH_ENABLED`, `MCP_AUTH_REQUIRED` ou `TRINO_READ_ONLY` arrête le serveur
 au démarrage, et ne coupe jamais le contrôle.
+
+## Limites de débit
+
+La spécification MCP demande à un serveur de limiter le débit des appels de tools (révision
+2026-07-28, Tools, considérations de sécurité) ; un agent qui boucle est le cas qu'elle vise.
+Chaque appel de tool passe par deux seaux à jetons avant de s'exécuter, l'un pour son appelant,
+l'autre pour son application cliente
+([Configuration](configuration.md#appels-simultanés-et-limites-de-débit)) :
+
+- l'**appelant** est le sujet vérifié du jeton, jamais un nom qu'écrit le client. Sans appelant
+  vérifié, en mode `service`, chaque appel compte pour `TRINO_USER`, l'utilisateur sous lequel
+  Trino l'exécute ; sinon tous ces appels partagent un même seau. Activée par défaut, et large :
+  600 appels par minute, 60 d'un coup. Un agent qui répond à une question fait quelques appels ;
+  un agent qui boucle en fait des centaines, et il est refusé `rate_limited` avec
+  `retry_after_seconds` ;
+- l'**application** est le `client_id` vérifié du jeton. Désactivée par défaut, parce que tous
+  les utilisateurs d'un même hôte de bureau peuvent partager son `client_id` : réglez-la d'après
+  ce qu'une application doit pouvoir prendre du serveur.
+
+Un appel refusé n'envoie rien à Trino, ne prend rien à aucun des deux seaux, écrit une ligne
+d'audit `refused` de raison `rate_limited`, avec l'appelant, l'application et le tool, et compte
+dans `mcp_trino_request_refusals_total{reason="rate_limited"}`.
+
+Les seaux vivent dans la mémoire de chaque processus, sans dépendre d'un stockage partagé :
+chaque réplica compte les appels qu'il sert. Avec N réplicas derrière un répartiteur, un appelant
+peut faire jusqu'à N fois le débit, et un pod redémarré repart avec des seaux pleins. Cela suffit
+contre un agent qui s'emballe, pas pour un quota de tout le service : posez cette limite dans la
+passerelle devant le serveur (une passerelle d'API, un contrôleur d'entrée ou un maillage de
+services avec une limite partagée ou globale), sur le même sujet. La vraie limite de capacité
+reste dans Trino : les groupes de ressources sur la `TRINO_SOURCE` du serveur
+([Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)), et le plafond d'appels
+simultanés de chaque réplica (`MCP_MAX_CONCURRENT_CALLS`, refusé `busy` au-delà).
 
 ## Audit
 

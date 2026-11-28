@@ -4,6 +4,9 @@ It is not a test module: ``test_tools`` and ``test_tool_context`` use it, and so
 that need the core's configuration.
 """
 
+import asyncio
+import functools
+import inspect
 import re
 import time
 from dataclasses import replace
@@ -22,6 +25,21 @@ from akko_mcp_trino.tools import register_query_tools
 from tests.context.memory_provider import setup_for
 
 
+def called(fn):
+    """A registered tool, a coroutine function since 0.9.0, as a function a test calls: each
+    call awaited in an event loop of its own, as the SDK awaits it, in a copy of the test's
+    context (its caller, its request id). Anything else is returned as it is."""
+    if not inspect.iscoroutinefunction(fn):
+        return fn
+
+    @functools.wraps(fn)
+    def call(*args, **kwargs):
+        return asyncio.run(fn(*args, **kwargs))
+
+    call.awaitable = fn
+    return call
+
+
 class FakeMCP:
     """Captures the functions decorated with @mcp.tool() so tests can call them directly."""
 
@@ -31,7 +49,7 @@ class FakeMCP:
 
     def tool(self, annotations=None, **kw):
         def deco(fn):
-            self.tools[fn.__name__] = fn
+            self.tools[fn.__name__] = called(fn)
             self.annotations[fn.__name__] = annotations
             return fn
 
@@ -147,7 +165,7 @@ class GateTrino:
         """The answer of a subclass to ``sql``, before the statements above; None for none."""
         return None
 
-    def ping(self):
+    def ping(self, timeout=None):
         return None
 
 

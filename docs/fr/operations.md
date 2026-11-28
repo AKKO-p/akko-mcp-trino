@@ -33,10 +33,29 @@ besoin de leur propre groupe (ici `global.other`), sinon Trino les rejette :
 ```
 
 Le groupe de ressources borne Trino, et `MCP_PROFILE_MAX_CONCURRENT` (4) borne chaque réplica de ce
-serveur. Un profil en file dans Trino tient quand même l'un des threads que partagent tous les
-tools du réplica. Au-delà de ce nombre de profils simultanés, un appel rend donc aussitôt
+serveur. Un profil en file dans Trino tient quand même l'une des `MCP_MAX_CONCURRENT_CALLS`
+places du réplica. Au-delà de ce nombre de profils simultanés, un appel rend donc aussitôt
 `"kind": "busy"` et n'envoie aucune requête. Gardez-le au plus égal à `hardConcurrencyLimit` plus
 `maxQueued` du groupe, divisé par le nombre de réplicas.
+
+Chaque réplica exécute au plus `MCP_MAX_CONCURRENT_CALLS` appels de tools à la fois (32 par
+défaut) ; au-delà, un appel est refusé `busy` aussitôt au lieu d'attendre dans une file du pod.
+Mesuré sur un réplica d'un CPU, le serveur répond à environ 375 appels par seconde qui ne
+touchent pas Trino et dépense environ 10 ms de CPU pour un appel qui le touche : le plafond est
+atteint quand les appels attendent Trino, pas quand le serveur travaille. Dimensionnez-le
+d'après Trino, pas d'après le pod :
+
+- gardez `MCP_MAX_CONCURRENT_CALLS` fois le nombre de réplicas au plus égal à
+  `hardConcurrencyLimit` plus `maxQueued` du groupe qui reçoit la `TRINO_SOURCE` du serveur, pour
+  que la file soit dans Trino, visible et bornée, plutôt que dans les pods ;
+- prenez au moins `appels simultanés en pointe / MCP_MAX_CONCURRENT_CALLS` réplicas, et
+  surveillez `mcp_trino_tool_calls_in_flight` et `mcp_trino_request_refusals_total{reason="busy"}`.
+
+Un appel garde sa place jusqu'à la fin de son fil, même quand il a déjà répondu son erreur
+`time_budget` : sur un Trino qui ne répond jamais, les places se remplissent et les nouveaux
+appels sont refusés `busy` au lieu d'empiler des fils. Le budget compte dès l'arrivée de
+l'appel, et une requête n'attend pas Trino plus longtemps que son budget
+(`TRINO_REQUEST_TIMEOUT_SECONDS`) : les places se libèrent dans le budget.
 
 Chaque appel de `search_columns` lance jusqu'à `MCP_SEARCH_CONCURRENCY` requêtes de métadonnées à
 la fois dans Trino. Bornez-les par un groupe de ressources sur le `TRINO_SOURCE` du serveur, comme
@@ -170,8 +189,10 @@ il est retiré et compté dans `extra_dropped`.
 ### Une requête refusée
 
 Chaque requête refusée avant qu'un tool ne tourne écrit une ligne, avec `"event":"refused"`, et
-compte dans `mcp_trino_request_refusals_total{reason}`. Des lignes réelles, une requête sans token
-et un token signé par une autre clé :
+compte dans `mcp_trino_request_refusals_total{reason}` : à la porte, et pour un appel de tool que
+les limites du serveur refusent (`busy`, `rate_limited`, voir
+[Configuration](configuration.md#appels-simultanés-et-limites-de-débit)). Des lignes réelles, une
+requête sans token et un token signé par une autre clé :
 
 ```json
 {"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-sans-jeton","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
@@ -183,7 +204,8 @@ et un token signé par une autre clé :
 | `ts`, `event` | quand, et `refused` |
 | `request_id` | comme pour un appel ; le client l'a reçu dans `X-Request-Id` |
 | `reason` | pourquoi, un code stable du tableau ci-dessous |
-| `status` | le statut HTTP de la réponse ; `0` en stdio |
+| `status` | le statut HTTP de la réponse ; `0` en stdio, et pour un appel de tool refusé par les limites du serveur, auquel il est répondu dans MCP |
+| `tool` | seulement pour un appel de tool refusé par les limites du serveur : le tool demandé |
 | `client_ip` | comme pour un appel |
 | `subject`, `client_id` | ceux d'un token vérifié (un refus après le token, par une extension ou par le transport) ; vides sinon. Un token que le serveur n'a pas pu vérifier ne nomme personne, et aucun de ses claims n'est écrit |
 
@@ -207,6 +229,8 @@ et un token signé par une autre clé :
 | `session_invalid` | 404 | une session MCP que le serveur ne connaît pas (celle d'un autre réplica, ou expirée) |
 | `not_found` | 404 | un chemin que le serveur ne sert pas |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | ce que refuse le transport MCP : un corps illisible, une méthode, un `Accept` ou un `Content-Type` qu'il ne sert pas |
+| `busy` | 0 | un appel de tool au-delà de `MCP_MAX_CONCURRENT_CALLS` ; l'agent reçoit une erreur de tool de `kind` `busy` |
+| `rate_limited` | 0 | un appel de tool au-delà du débit de l'appelant ou de l'application (`MCP_RATE_LIMIT_*`) ; l'agent reçoit une erreur de tool de `kind` `rate_limited` avec `retry_after_seconds` |
 
 Les refus du middleware portent aussi `X-Reason` pour le client (`unauthenticated` pour ceux du
 cœur, la raison de l'extension sinon) ; la `reason` de l'audit est plus fine. Un tool qui refuse
@@ -318,7 +342,10 @@ n'émet aucun span.
 Ces endpoints n'existent que sur les transports HTTP, sur le port de santé.
 
 - `/health` ne touche jamais Trino : une sonde de vie ne peut pas tuer le serveur parce que Trino
-  est lent.
+  est lent. Rien de ce que fait `/ready` ne le bloque : la sonde de disponibilité tourne dans un
+  fil à elle, une à la fois, attendue `MCP_READY_TIMEOUT_SECONDS` (3) au plus, et sa réponse est
+  gardée `MCP_READY_CACHE_SECONDS` (5). Un Trino qui accepte les connexions sans jamais répondre
+  rend les pods indisponibles (`trino_timeout`), jamais redémarrés.
 - Ce que vérifie `/ready` dépend du mode d'identité : en mode `jwt`, le `/v1/info` public de
   Trino ; en modes `impersonation` et `service`, un `SELECT 1` borné sous `TRINO_USER`, au nom de
   personne d'autre. Les requêtes de la sonde ne sont comptées ni dans `mcp_trino_queries_total`,
@@ -338,8 +365,10 @@ Ces endpoints n'existent que sur les transports HTTP, sur le port de santé.
   avant Trino par `reason` : `too_long`, `too_nested`, `caller_busy`, `no_worker`, `deadline` (une
   analyse coupée par le délai) ou `worker_failed` ; jamais une instruction ni un nom. Il expose
   aussi `mcp_trino_request_refusals_total`, les requêtes refusées avant qu'un tool ne tourne, par
-  la `reason` de leur [ligne d'audit](#une-requête-refusée), et `mcp_trino_ready_checks_total`,
-  les sondes de disponibilité, par `result` (`ready` ou le code de la raison). Avec des fournisseurs de contexte chargés, il expose aussi,
+  la `reason` de leur [ligne d'audit](#une-requête-refusée) (`busy` et `rate_limited` compris),
+  `mcp_trino_tool_calls_in_flight`, les appels de tools en cours dans le processus, et
+  `mcp_trino_ready_checks_total`, les sondes de disponibilité, par `result` (`ready` ou le code
+  de la raison). Avec des fournisseurs de contexte chargés, il expose aussi,
   par fournisseur, `mcp_trino_context_calls_total`, `mcp_trino_context_errors_total` (par statut),
   `mcp_trino_context_call_duration_seconds`, `mcp_trino_context_cache_lookups_total` (trouvé ou
   non), `mcp_trino_context_cache_bytes` et `mcp_trino_context_breaker_open`. Un appel que

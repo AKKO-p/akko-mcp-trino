@@ -896,12 +896,12 @@ def test_the_reason_goes_to_the_log_once_until_it_changes_and_the_probes_count(c
     failures = [ConnectionRefusedError("trino.internal:8443"), None]
 
     class _Client:
-        def ping(self):
+        def ping(self, timeout=None):
             if failures[0] is not None:
                 raise failures[0]
 
     metrics = Metrics()
-    client = TestClient(build_health_app(_Client(), metrics=metrics))
+    client = TestClient(build_health_app(_Client(), metrics=metrics, cache_seconds=0))
     with caplog.at_level(logging.INFO, logger="akko_mcp_trino.health"):
         assert client.get("/ready").status_code == 503
         assert client.get("/ready").status_code == 503

@@ -335,7 +335,12 @@ def _serve(  # pragma: no cover - process glue, proven by running it
 
     threading.Thread(
         target=lambda: uvicorn.run(
-            build_health_app(client, metrics=metrics),
+            build_health_app(
+                client,
+                metrics=metrics,
+                timeout=config.ready_timeout_seconds,
+                cache_seconds=config.ready_cache_seconds,
+            ),
             host="0.0.0.0",
             port=config.health_port,
             log_level="warning",

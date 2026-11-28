@@ -424,9 +424,14 @@ could not resolve.
 | `invalid_argument` | the server refused an argument (an identifier, an `offset`, a cursor, a search text out of bounds, a statement too long or too deeply nested) before calling Trino |
 | `read_only` | the statement writes and the server is read-only |
 | `time_budget` | the call ran out of its time budget, or its statement could not be checked within `MCP_SQL_PARSE_SECONDS`; narrow or simplify the request |
-| `busy` | `profile_table` already runs as many calls as this server allows (`MCP_PROFILE_MAX_CONCURRENT`), or a statement of the same caller was still being checked after `MCP_SQL_PARSE_SECONDS`; call again in a few seconds |
+| `busy` | the server already runs as many tool calls as it allows (`MCP_MAX_CONCURRENT_CALLS`), `profile_table` as many profiles (`MCP_PROFILE_MAX_CONCURRENT`), or a statement of the same caller was still being checked after `MCP_SQL_PARSE_SECONDS`; call again in a few seconds |
+| `rate_limited` | the caller or its application made more calls than the server's rate allows (`MCP_RATE_LIMIT_*`); call again after `retry_after_seconds`, and make fewer calls |
 | `unavailable` | Trino could not answer (internal error, lost connection), or the worker that checked the statement failed; this says nothing about whether the statement is valid, so try again later |
 | `other` | any other error |
+
+The server's own refusals of a call, `busy` past `MCP_MAX_CONCURRENT_CALLS` and `rate_limited`,
+come back as an MCP tool error (`isError: true`) whose text is the same JSON, with a `hint`; the
+tool did not run.
 
 When Trino cannot find a column (`COLUMN_NOT_FOUND`, with its name) in `execute_query` or
 `explain_query`, the error adds a `hint`. The hint names the table the column was written against

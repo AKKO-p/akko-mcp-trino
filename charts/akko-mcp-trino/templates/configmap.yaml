@@ -25,6 +25,13 @@
   "MCP_PROFILE_DESCRIBE_ROWS" $v.limits.profileDescribeRows
   "MCP_PROFILE_TIMEOUT_SECONDS" $v.limits.profileTimeoutSeconds
   "MCP_PROFILE_MAX_CONCURRENT" $v.limits.profileMaxConcurrent
+  "MCP_MAX_CONCURRENT_CALLS" $v.limits.maxConcurrentCalls
+  "MCP_RATE_LIMIT_CALLER_PER_MINUTE" $v.limits.rateLimitCallerPerMinute
+  "MCP_RATE_LIMIT_CALLER_BURST" $v.limits.rateLimitCallerBurst
+  "MCP_RATE_LIMIT_CLIENT_PER_MINUTE" $v.limits.rateLimitClientPerMinute
+  "MCP_RATE_LIMIT_CLIENT_BURST" $v.limits.rateLimitClientBurst
+  "MCP_READY_TIMEOUT_SECONDS" $v.limits.readyTimeoutSeconds
+  "MCP_READY_CACHE_SECONDS" $v.limits.readyCacheSeconds
 }}
 # Settings only: the secrets are read by secretKeyRef, never written here.
 apiVersion: v1

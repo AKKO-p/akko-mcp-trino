@@ -36,6 +36,8 @@ refuses "an inline Route key" "additional properties 'key' not allowed" -f value
 refuses "a profile budget past the query budget" "is past trino.queryTimeoutSeconds" -f values.yaml --set limits.profileTimeoutSeconds=90,trino.queryTimeoutSeconds=60
 refuses "a profile budget past the call budget" "is past limits.callTimeoutSeconds" -f values.yaml --set limits.profileTimeoutSeconds=90,limits.callTimeoutSeconds=60
 refuses "a value the schema does not know" "additional properties" -f values.yaml --set trino.hots=x
+refuses "a /ready that waits past the probe's timeout" "is not under readinessProbe.timeoutSeconds" -f values.yaml --set limits.readyTimeoutSeconds=5
+refuses "no call at once" "minimum: got 0, want 1" -f values.yaml --set limits.maxConcurrentCalls=0
 renders() {  # renders <what> <template> <expected text...> -- <helm template arguments...>
   local what="$1" template="$2"; shift 2
   local expected=(); while [ "$1" != "--" ]; do expected+=("$1"); shift; done; shift
@@ -51,6 +53,11 @@ renders "the Ingress routes /sse and /messages/ with sse" templates/ingress.yaml
 out="$(helm template t "$CHART" -s templates/route.yaml -f values.yaml --set route.enabled=true,route.host=mcp.example.com,route.tls.externalCertificate=mcp-tls 2>&1)"
 if ! grep -q '^  path:' <<<"$out" && grep -q 'name: "mcp-tls"' <<<"$out"; then pass "the Route routes every path of the MCP port, certificate from a Secret"
 else fail "the Route: $out"; fi
+renders "the bound on calls at once, the rate limits and /ready reach the server" templates/configmap.yaml \
+  'MCP_MAX_CONCURRENT_CALLS: "16"' 'MCP_RATE_LIMIT_CALLER_PER_MINUTE: "0"' 'MCP_RATE_LIMIT_CLIENT_PER_MINUTE: "120"' \
+  'MCP_READY_TIMEOUT_SECONDS: "2.5"' -- -f values.yaml \
+  --set limits.maxConcurrentCalls=16,limits.rateLimitCallerPerMinute=0,limits.rateLimitClientPerMinute=120 \
+  --set-json limits.readyTimeoutSeconds=2.5
 renders "the health port on its own ClusterIP Service" templates/service.yaml \
   'name: t-akko-mcp-trino-health' 'type: ClusterIP' -- -f values.yaml --set service.type=LoadBalancer,service.acknowledgePlainHttp=true
 renders "the router may read the Route's certificate Secret" templates/route.yaml \

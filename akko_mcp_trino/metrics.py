@@ -1,7 +1,8 @@
 """Prometheus metrics, injectable with an isolated registry so they are testable.
 
 Counts Trino queries, errors and latency, the reads of the context sources, the requests
-refused before any tool ran and the readiness probes; exposed on /metrics by the health app.
+refused before any tool ran (by the door, or by the server's limits on tool calls), the tool
+calls in flight and the readiness probes; exposed on /metrics by the health app.
 A label names a source, a status, a cache result, a refusal reason or a readiness code from
 a bounded set, never an object, a user or a value. The readiness probe's own queries are not
 counted as queries.
@@ -97,8 +98,15 @@ class Metrics:
             "mcp_trino_request_refusals_total",
             "Requests refused before any tool ran, by reason (the audit line's reason: "
             "missing_token, invalid_token, wrong_audience, client_not_allowed, "
-            "insufficient_scope, host_not_allowed, payload_too_large, session_invalid...)",
+            "insufficient_scope, host_not_allowed, payload_too_large, session_invalid...; "
+            "busy and rate_limited for a tool call the server's limits refused)",
             ["reason"],
+            registry=self.registry,
+        )
+        self.calls_in_flight = Gauge(
+            "mcp_trino_tool_calls_in_flight",
+            "Tool calls running in this process (MCP_MAX_CONCURRENT_CALLS at most), threads "
+            "still ending after their answer included",
             registry=self.registry,
         )
         self.ready_checks = Counter(

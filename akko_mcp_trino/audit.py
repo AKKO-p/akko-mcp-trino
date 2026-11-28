@@ -267,7 +267,11 @@ class RefusalEvent:
     """One request refused before any tool ran: why (``reason``, a stable code), with which
     HTTP status, for which request and from which address. ``subject`` and ``client_id``
     are those of a verified token, empty otherwise: a token the server could not verify
-    names nobody, and none of its claims is written."""
+    names nobody, and none of its claims is written.
+
+    A tool call the server's limits refused (``busy``, ``rate_limited``) is answered within
+    MCP, not by an HTTP status: its ``status`` is 0, as over stdio, and its line names the
+    ``tool``; a refusal at the door names none."""
 
     request_id: str
     reason: str
@@ -276,10 +280,11 @@ class RefusalEvent:
     subject: str = ""
     client_id: str = ""
     ts: str = field(default_factory=utc_now)
+    tool: str = ""
 
     def as_dict(self) -> dict:
-        """The line as a plain dict, ready for JSON."""
-        return {
+        """The line as a plain dict, ready for JSON; ``tool`` only for a refused tool call."""
+        line = {
             "ts": self.ts,
             "event": REFUSED,
             "request_id": self.request_id,
@@ -289,6 +294,9 @@ class RefusalEvent:
             "subject": self.subject,
             "client_id": self.client_id,
         }
+        if self.tool:
+            line["tool"] = self.tool
+        return line
 
 
 @dataclass
@@ -315,6 +323,9 @@ class ToolCall:
     trino_user: str = ""
     # Why an answer was cut, when it was: "rows" (the row cap) or "bytes" (the answer's size).
     truncated_reason: str = ""
+    # What cancels the Trino queries of the call (a `trino_client.Cancellation`), given by the
+    # gate that runs it (`execution.CallGate`); None for a call run outside one.
+    cancellation: Any = field(default=None, repr=False, compare=False)
     # Every name noted, by list: kept or counted once each, at a constant cost.
     _seen: dict[str, set[str]] = field(default_factory=dict, init=False, repr=False, compare=False)
     # The reads of search_columns note their queries from several threads at once.
