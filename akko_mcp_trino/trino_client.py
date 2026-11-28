@@ -38,7 +38,11 @@ that outlives ``TRINO_QUERY_TIMEOUT_SECONDS`` is cancelled in Trino. Within a
 tool call that has a time budget (``MCP_CALL_TIMEOUT_SECONDS``), a query also
 gets no more than what is left of it: past the call's deadline none starts,
 and the one running is cancelled. A query given a `Cancellation` is cancelled in
-Trino too, at once, when its caller no longer needs it.
+Trino too, at once, when its caller no longer needs it, and so is every query of a tool
+call the gate cancels (`akko_mcp_trino.execution.cancel_call`: the client left, or the call
+ran out of its budget). A query with a budget waits for one answer of Trino no longer
+than that budget, and makes only the attempts that fit in it, so that a Trino that accepts
+and never answers costs the budget, not three times ``TRINO_REQUEST_TIMEOUT_SECONDS``.
 
 The statements of the filter by Trino's rights carry the client tag ``mcp-gate``
 (`GATE_TAG`, by `gate_runner`), on top of an extension's tags, so that Trino's
@@ -60,6 +64,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Protocol, S
 import httpx
 import trino
 import trino.auth
+import trino.constants
 from urllib3.exceptions import InsecureRequestWarning
 
 from .audit import ToolCall, current_call, note, time_allowed
@@ -75,9 +80,24 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 _RECANCEL_SECONDS = 0.05
 
 
-# True while the readiness probe queries Trino: its queries are not the agents' and stay out
-# of the query metrics (the health app counts the probes on their own).
-_probing: contextvars.ContextVar[bool] = contextvars.ContextVar("mcp_trino_probing", default=False)
+# The most attempts of the Trino client at each request; a query with a budget makes only those
+# that fit in it.
+_ATTEMPTS = trino.constants.DEFAULT_MAX_ATTEMPTS
+
+# The time budget of the readiness probe while it queries Trino, None otherwise: its queries
+# are not the agents' and stay out of the query metrics (the health app counts the probes on
+# their own), and none of them waits longer than the probe may.
+_probing: contextvars.ContextVar[Optional[float]] = contextvars.ContextVar(
+    "mcp_trino_probing", default=None
+)
+
+# How long Trino's public /v1/info is waited for outside a probe.
+INFO_TIMEOUT_SECONDS = 5.0
+
+
+def probe_timeout() -> Optional[float]:
+    """The time budget of the readiness probe running in this context, or None."""
+    return _probing.get()
 
 
 class TrinoNotReady(RuntimeError):
@@ -371,11 +391,12 @@ class ImpersonationIdentity(ServiceIdentity):
 
 
 def trino_info(config: Config, verify: Any) -> None:
-    """Ask Trino's public ``/v1/info`` (no identity needed) whether it has finished starting."""
+    """Ask Trino's public ``/v1/info`` (no identity needed) whether it has finished starting,
+    within the readiness probe's budget when one runs, `INFO_TIMEOUT_SECONDS` otherwise."""
     r = httpx.get(
         f"{config.trino_http_scheme}://{config.trino_host}:{config.trino_port}/v1/info",
         verify=verify,
-        timeout=5,
+        timeout=probe_timeout() or INFO_TIMEOUT_SECONDS,
     )
     if r.status_code != 200:
         raise TrinoNotReady("trino_unavailable", f"Trino /v1/info: HTTP {r.status_code}")
@@ -501,21 +522,27 @@ class TrinoClient:
         self._tags = tags
         quiet_unverified_trino(config)
 
-    def ping(self) -> None:
-        """Readiness, as the identity mode checks it; its queries stay out of the query
-        metrics."""
-        token = _probing.set(True)
+    def ping(self, timeout: float = INFO_TIMEOUT_SECONDS) -> None:
+        """Readiness, as the identity mode checks it, every query and request of it within
+        ``timeout`` seconds; its queries stay out of the query metrics."""
+        token = _probing.set(timeout)
         try:
             self._identity.ping(self)
         finally:
             _probing.reset(token)
 
     def _connect(
-        self, user: Optional[str] = None, connection: Optional[tuple] = None
+        self, user: Optional[str] = None, connection: Optional[tuple] = None, budget: float = 0.0
     ) -> tuple[Any, Optional[str]]:
         """A connection for one query run for ``user``, and the Trino user it sends (None:
-        Trino names the user it authenticated)."""
+        Trino names the user it authenticated). With a ``budget`` above 0, one request to
+        Trino waits at most that budget, and the client makes only the attempts that fit in
+        it: every attempt at a Trino that does not answer ends within the budget."""
         cfg = self._config
+        request_timeout, attempts = cfg.trino_request_timeout, _ATTEMPTS
+        if budget > 0:
+            request_timeout = min(request_timeout, budget)
+            attempts = max(1, min(_ATTEMPTS, int(budget // request_timeout)))
         trino_user, auth = connection if connection is not None else self._identity.connection(user)
         tags = (self._tags() if self._tags is not None else []) + list(_query_tags.get())
         return trino.dbapi.connect(
@@ -526,7 +553,8 @@ class TrinoClient:
             http_scheme=cfg.trino_http_scheme,
             auth=auth,
             verify=verify_setting(cfg),
-            request_timeout=cfg.trino_request_timeout,
+            request_timeout=request_timeout,
+            max_attempts=attempts,
             source=cfg.trino_source or cfg.server_name,
             client_tags=tags or None,
         ), trino_user
@@ -537,6 +565,9 @@ class TrinoClient:
         ``TRINO_QUERY_TIMEOUT_SECONDS``, lowered by ``timeout`` when above 0. Past the
         call's deadline, no query starts."""
         budget = self._config.query_timeout_seconds
+        probe = _probing.get()
+        if probe:
+            timeout = min(timeout, probe) if timeout > 0 else probe
         if timeout > 0:
             budget = min(budget, timeout) if budget > 0 else timeout
         allowed = time_allowed(budget)
@@ -551,6 +582,7 @@ class TrinoClient:
         budget: float,
         call: Optional[ToolCall],
         cancel: Optional[Cancellation] = None,
+        stopping: Optional[Cancellation] = None,
     ) -> list:
         """Execute and read up to ``limit`` rows, within ``budget`` seconds when above 0;
         ``call`` is the tool call whose deadline sets that budget, if it does.
@@ -560,8 +592,9 @@ class TrinoClient:
         has nothing to stop, so it is tried again until Trino names the query, which the
         Trino client's ``execute`` waits on until the first rows), or its last page read
         just as the budget ran out. ``cancel``, when given, stops it the same way, at once,
-        and it then raises `QueryCancelled`, never the call's error."""
-        if budget <= 0 and cancel is None:
+        and it then raises `QueryCancelled`, never the call's error. ``stopping``, the
+        cancellation of the tool call the query runs for, stops it the same way."""
+        if budget <= 0 and cancel is None and stopping is None:
             cursor.execute(sql, params)
             return cursor.fetchmany(limit)
         expired, done, cancelled = threading.Event(), threading.Event(), threading.Event()
@@ -600,7 +633,12 @@ class TrinoClient:
         if timer is not None:
             timer.daemon = True
             timer.start()
-        forget = cancel.watch(stop) if cancel is not None else (lambda: None)
+        forgets = [c.watch(stop) for c in (cancel, stopping) if c is not None]
+
+        def forget() -> None:
+            for one in forgets:
+                one()
+
         executing.set()
         if cancelled.is_set():
             # Cancelled before its statement: by the time the signal was watched, or as it
@@ -638,13 +676,15 @@ class TrinoClient:
         connection: Optional[tuple] = None,
         cancel: Optional[Cancellation] = None,
     ) -> dict:
-        if cancel is not None and cancel.is_set():
+        running = current_call()
+        stopping = running.cancellation if running is not None else None
+        if any(c is not None and c.is_set() for c in (cancel, stopping)):
             raise QueryCancelled("the query was cancelled before it started")
         budget, call = self._time_budget(timeout)
-        conn, sent = self._connect(user, connection)
+        conn, sent = self._connect(user, connection, budget)
         cursor = conn.cursor()
         try:
-            rows = self._fetch(cursor, sql, params, limit + 1, budget, call, cancel)
+            rows = self._fetch(cursor, sql, params, limit + 1, budget, call, cancel, stopping)
         finally:
             # The call's record keeps the id Trino gave the query, failed or not, and the
             # user Trino saw: the one sent, or, when none was (oauth2), the one it named.
@@ -691,7 +731,7 @@ class TrinoClient:
         """
         cap = row_limit if row_limit > 0 else self._config.max_rows
         limit = min(max_rows, cap) if max_rows > 0 else cap
-        if self._metrics is None or _probing.get():
+        if self._metrics is None or _probing.get() is not None:
             return self._run(sql, user, params, limit, timeout, cancel=cancel)
         self._metrics.queries.inc()
         start = time.perf_counter()

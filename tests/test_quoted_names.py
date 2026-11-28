@@ -55,7 +55,7 @@ class ScriptedTrino:
             return _rows([[1]], (self.column,))
         return _rows([])
 
-    def ping(self):
+    def ping(self, timeout=None):
         return None
 
 

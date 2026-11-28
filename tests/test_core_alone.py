@@ -64,6 +64,7 @@ CORE_MODULES = {
     "context/types",
     "context/visibility",
     "errors",
+    "execution",
     "extensions",
     "health",
     "identity",

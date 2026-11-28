@@ -205,6 +205,22 @@ limits:
   # server refuses to start; the render refuses it when either is set here.
   profileTimeoutSeconds: null
   profileMaxConcurrent: null     # MCP_PROFILE_MAX_CONCURRENT (4)
+  # Tool calls one pod runs at once (MCP_MAX_CONCURRENT_CALLS, 32); past them a call is refused
+  # `busy` at once, never queued. Keep it times replicaCount at or below what the Trino resource
+  # group of the server's source runs and queues.
+  maxConcurrentCalls: null
+  # Rate limits of tool calls, per pod (MCP_RATE_LIMIT_*): calls a minute (0 turns one off) and
+  # calls at once before the rate applies, for each verified caller (600 and 60) and for each
+  # client application (off; 600). With N replicas a caller may make up to N times the rate: a
+  # limit for the whole service belongs to the gateway in front of the pods.
+  rateLimitCallerPerMinute: null
+  rateLimitCallerBurst: null
+  rateLimitClientPerMinute: null
+  rateLimitClientBurst: null
+  # /ready: the most seconds it waits for Trino (MCP_READY_TIMEOUT_SECONDS, 3), under
+  # readinessProbe.timeoutSeconds, and how long its answer is kept (MCP_READY_CACHE_SECONDS, 5).
+  readyTimeoutSeconds: null
+  readyCacheSeconds: null
 
 # Read commands the allow-list refuses, opened one by one (MCP_EXTRA_READ_COMMANDS).
 # Some reads, such as SHOW STATS or EXPLAIN, can show facts beyond a row filter or a

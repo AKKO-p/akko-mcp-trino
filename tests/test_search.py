@@ -33,6 +33,7 @@ from akko_mcp_trino.search import (
     trino_lower,
 )
 from akko_mcp_trino.tools import register_query_tools
+from tests.tool_doubles import called
 
 _INVALID = (
     "Invalid cursor: pass back next_cursor unchanged, or start the search again without a cursor"
@@ -47,7 +48,7 @@ class FakeMCP:
 
     def tool(self, annotations=None, **kw):
         def deco(fn):
-            self.tools[fn.__name__] = fn
+            self.tools[fn.__name__] = called(fn)
             return fn
 
         return deco

@@ -85,8 +85,8 @@ which some scripts need, are accepted.
   alike, write nowhere (their standard streams are the null device, and the protocol runs on
   pipes of their own), get none of the server's settings, and end with the server.
   The remaining risk: an authenticated caller can keep one worker busy for the deadline at a
-  time, so as many callers as there are workers can delay the others; per-user quotas are
-  planned.
+  time, so as many callers as there are workers can delay the others; the rate limit per caller
+  ([below](#rate-limits)) bounds how often one caller can do it.
 - **What an agent reads is bounded, and a comment is untrusted text.** An `execute_query` answer
   holds at most `MCP_MAX_RESULT_BYTES` bytes of JSON (1 MiB by default) and a cell at most
   `MCP_MAX_CELL_CHARS` characters (4000 by default), whatever type it has, so one huge cell or a
@@ -166,6 +166,35 @@ would turn that outage into a total one.
 A boolean setting is `true` or `false`, nothing else ([Configuration](configuration.md)): a typo
 in `MCP_AUTH_ENABLED`, `MCP_AUTH_REQUIRED` or `TRINO_READ_ONLY` stops the server at start, and
 never turns the check off.
+
+## Rate limits
+
+The MCP specification asks a server to rate limit tool calls (2026-07-28 revision, Tools,
+security considerations); an agent in a loop is the case it guards against. Every tool call goes
+through two token buckets before it runs, one for its caller and one for its client application
+([Configuration](configuration.md#calls-at-once-and-rate-limits)):
+
+- the **caller** is the verified subject of the token, never a name the client writes. Without a
+  verified caller, in `service` mode, every call counts against `TRINO_USER`, the user Trino runs
+  it as; otherwise all such calls share one bucket. On by default and wide: 600 calls a minute,
+  60 at once. An agent answering a question makes a few calls; one in a loop makes hundreds, and
+  is refused `rate_limited` with `retry_after_seconds`;
+- the **application** is the verified `client_id` of the token. Off by default, because every
+  user of one desktop host may share its `client_id`: set it from what one application should
+  take of the server.
+
+A refused call sends nothing to Trino, takes nothing from either bucket, writes a `refused` audit
+line with the reason `rate_limited`, the caller, the application and the tool, and counts in
+`mcp_trino_request_refusals_total{reason="rate_limited"}`.
+
+The buckets live in the memory of each process, with no dependency on a shared store: each
+replica counts the calls it serves. With N replicas behind a load balancer, a caller may make up
+to N times the rate, and a restarted pod starts with full buckets. That is enough against a
+runaway agent, not for a quota of the whole service: put that limit in the gateway in front of the
+server (an API gateway, an ingress controller or a service mesh with a shared or global rate
+limit), keyed on the same subject. The real capacity limit stays in Trino: resource groups on the
+server's `TRINO_SOURCE` ([Operations](operations.md#scaling-and-resource-groups)), and the bound on
+calls at once of each replica (`MCP_MAX_CONCURRENT_CALLS`, refused `busy` past it).
 
 ## Audit
 

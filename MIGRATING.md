@@ -3,7 +3,7 @@
 ## From 0.8.7 to the next release
 
 Nothing is removed. A reader of the audit line of 0.8 reads the same fields, with the same
-names and values; some lines and fields are new, and one answer changes:
+names and values; some lines and fields are new, and some answers change:
 
 - **New audit lines.** A request refused before any tool ran now writes a line on `mcp.audit`,
   with `"event":"refused"`. A collector that took every `mcp.audit` line for a tool call must
@@ -22,6 +22,32 @@ names and values; some lines and fields are new, and one answer changes:
   the fingerprint's. A reader by name is not affected.
 - **An extension's audit field** named like a field of the core's line is dropped and counted
   in `extra_dropped`, where it used to replace the core's value.
+
+- **A bound on calls at once.** Each process runs at most `MCP_MAX_CONCURRENT_CALLS` (32) tool
+  calls at once and refuses the others at once with a tool error of `kind` `busy`, where 0.8
+  queued them without a bound past 40. An agent already knows `busy` from `profile_table`. If
+  a pod served more than 32 calls at once on purpose, raise the setting (chart:
+  `limits.maxConcurrentCalls`) and read [Operations](docs/en/operations.md#scaling-and-resource-groups)
+  first: the queue belongs in Trino's resource groups.
+- **A rate limit per caller, on by default.** 600 calls a minute and 60 at once for each verified
+  caller, per process; past it, a tool error of `kind` `rate_limited` with
+  `retry_after_seconds`. An agent answering questions stays far below it. A batch job that calls
+  the server in a tight loop under one account, or `service` mode without verified callers
+  (every call then counts as `TRINO_USER`), may reach it: raise
+  `MCP_RATE_LIMIT_CALLER_PER_MINUTE` and `MCP_RATE_LIMIT_CALLER_BURST`, or set the first to `0`
+  to turn it off.
+- **Refused tool calls are audited.** A `busy` or `rate_limited` call writes a `refused` line
+  with `status` 0 and a `tool` field, instead of a `tool_call` line.
+- **Real budgets.** A call answers `time_budget` at its budget, whatever it waits on, and a query
+  on a Trino that does not answer fails within its budget rather than after three times
+  `TRINO_REQUEST_TIMEOUT_SECONDS`. A call whose client left has its queries cancelled, and its
+  line says `"error":"cancelled"`.
+- **`/ready` waits `MCP_READY_TIMEOUT_SECONDS` (3) at most** and keeps its answer
+  `MCP_READY_CACHE_SECONDS` (5). Keep the first under the readiness probe's `timeoutSeconds`;
+  the chart refuses to render otherwise.
+- **For a product that calls a registered tool directly** (a test, a plugin's own code): every
+  tool is now a coroutine function; await it, or run it with `asyncio.run`. Through MCP nothing
+  changes.
 
 To get the lines a log collector reads without a parser, set `MCP_LOG_FORMAT=json` (chart:
 `server.logFormat: json`); behind an ingress or a router, set `MCP_TRUSTED_PROXIES` to its

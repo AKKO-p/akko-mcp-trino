@@ -444,9 +444,14 @@ Trino n'a pas su résoudre, quand Trino le nomme.
 | `invalid_argument` | le serveur a refusé un argument (un identifiant, un `offset`, un curseur, un texte de recherche hors limites, une instruction trop longue ou trop imbriquée) avant d'appeler Trino |
 | `read_only` | l'instruction écrit et le serveur est en lecture seule |
 | `time_budget` | l'appel a épuisé son budget de temps, ou son instruction n'a pu être contrôlée dans `MCP_SQL_PARSE_SECONDS` : restreindre ou simplifier la demande |
-| `busy` | `profile_table` exécute déjà autant d'appels que ce serveur le permet (`MCP_PROFILE_MAX_CONCURRENT`), ou une instruction du même appelant était encore en cours de contrôle après `MCP_SQL_PARSE_SECONDS` : rappeler dans quelques secondes |
+| `busy` | le serveur exécute déjà autant d'appels de tools qu'il le permet (`MCP_MAX_CONCURRENT_CALLS`), `profile_table` autant de profils (`MCP_PROFILE_MAX_CONCURRENT`), ou une instruction du même appelant était encore en cours de contrôle après `MCP_SQL_PARSE_SECONDS` : rappeler dans quelques secondes |
+| `rate_limited` | l'appelant ou son application a fait plus d'appels que le débit du serveur ne le permet (`MCP_RATE_LIMIT_*`) : rappeler après `retry_after_seconds`, et faire moins d'appels |
 | `unavailable` | Trino n'a pas pu répondre (erreur interne, connexion perdue), ou le processus qui contrôlait l'instruction a échoué : cela ne dit rien de la validité de l'instruction, réessayer plus tard |
 | `other` | toute autre erreur |
+
+Les refus d'un appel par le serveur lui-même, `busy` au-delà de `MCP_MAX_CONCURRENT_CALLS` et
+`rate_limited`, reviennent comme une erreur de tool MCP (`isError: true`) dont le texte est le
+même JSON, avec un `hint` ; le tool ne s'est pas exécuté.
 
 Quand Trino ne trouve pas une colonne (`COLUMN_NOT_FOUND`, avec son nom) dans `execute_query` ou
 `explain_query`, l'erreur ajoute un `hint`. Le hint nomme la table sur laquelle la colonne était

@@ -44,6 +44,7 @@ Chaque fichier de `akko_mcp_trino/` a une seule responsabilité et ses tests, da
 | `otel.py` | la variable OpenTelemetry qui ne doit pas arrêter le serveur |
 | `sql_guard.py` | la validation des identifiants, le contrôle de lecture seule sur l'arbre |
 | `tools.py`, `plugins.py` | les neuf tools et le `ToolContext`, le chargement des plugins de tools |
+| `execution.py` | comment un appel s'exécute : limites de débit, plafond d'appels simultanés (`busy`), budget compté dès l'arrivée, annulation des requêtes d'un appel |
 | `trino_client.py` | la connexion à Trino, les modes d'identité (`jwt`, `impersonation`, `oauth2`, `service` dans le cœur) et les budgets de temps |
 | `token_exchange.py` | OAuth 2.0 Token Exchange (RFC 8693) : un token pour Trino en échange de celui de l'appelant |
 | `health.py`, `metrics.py` | `/health`, `/ready` et `/metrics` ; les compteurs Prometheus |
@@ -67,6 +68,7 @@ bash lint-vendor-neutral.sh   # échoue si le paquet importe quoi que ce soit de
 pytest                        # une couverture des lignes ou des branches sous 100 % fait échouer l'exécution
 integration/run.sh            # en conditions réelles : Keycloak, Trino et trois serveurs dans Docker, puis supprimés
 integration/names/run.sh      # en conditions réelles : les tools de métadonnées sur des noms comme orders$snapshots, puis supprimés
+integration/execution/run.sh  # en conditions réelles : /ready sur un Trino figé, busy, les budgets, l'annulation, la limite de débit, puis supprimés
 python -m build --no-isolation && twine check dist/*
 akko-mcp-trino --check        # la configuration effective, sans secret ; code 2 si le serveur ne démarrerait pas
 ```

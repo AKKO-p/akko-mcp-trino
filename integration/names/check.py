@@ -5,6 +5,7 @@ Iceberg catalog ``lake`` and a memory catalog ``mem``. It creates the tables, ca
 tools in process as the service account, and exits 1 on the first check that fails.
 """
 
+import asyncio
 import json
 import sys
 import time
@@ -86,7 +87,8 @@ def main() -> int:
     t = mcp.tools
 
     def call(tool: str, *args: object, **kw: object) -> dict:
-        return json.loads(t[tool](*args, **kw))
+        # Every tool is a coroutine function: awaited as the SDK awaits it.
+        return json.loads(asyncio.run(t[tool](*args, **kw)))
 
     out = call("describe_table", "lake", "sales", "orders$snapshots", 1)
     names = [r[0] for r in out.get("rows", [])]

@@ -9,6 +9,7 @@ describers of ``describe_table``.
 
 from __future__ import annotations
 
+import inspect
 import json
 
 import anyio
@@ -28,7 +29,7 @@ from akko_mcp_trino.identity import reset_current_principal, set_current_princip
 from akko_mcp_trino.server import build_server
 from akko_mcp_trino.tools import ToolContext
 from tests.context.memory_provider import Memory
-from tests.tool_doubles import SchemaTrino, in_request, with_context
+from tests.tool_doubles import SchemaTrino, called, in_request, with_context
 
 
 class FakeTrino:
@@ -75,14 +76,14 @@ class SdkLikeMCP:
 
     def tool(self, name=None, title=None, description=None, annotations=None, **kw):
         def deco(fn):
-            self.tools[name or fn.__name__] = fn
+            self.tools[name or fn.__name__] = called(fn)
             self.annotations[name or fn.__name__] = annotations
             return fn
 
         return deco
 
     def add_tool(self, fn, name=None, **kw):
-        self.tools[name or fn.__name__] = fn
+        self.tools[name or fn.__name__] = called(fn)
 
 
 def _server(monkeypatch, registrars, **config):
@@ -168,7 +169,8 @@ def test_a_coroutine_plugin_tool_stays_a_coroutine_and_is_audited(monkeypatch):
             return {"error": "late"}
 
     mcp, _, _, audit = _server(monkeypatch, [registrar])
-    out = _as("alice_analyst", lambda: anyio.run(mcp.tools["slow"]))
+    assert inspect.iscoroutinefunction(mcp.tools["slow"].awaitable)
+    out = _as("alice_analyst", mcp.tools["slow"])
     assert out == {"error": "late"}
     e = audit.events[-1]
     assert (e.tool, e.call.rows, e.ok, e.error, e.subject) == (

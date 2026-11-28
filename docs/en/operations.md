@@ -33,10 +33,28 @@ here); otherwise Trino rejects them:
 ```
 
 The resource group limits Trino, and `MCP_PROFILE_MAX_CONCURRENT` (4) limits each replica of this
-server. A profile waiting in a Trino queue still holds one of the threads that every tool of the
-replica shares. So past that many profiles at once, a call immediately returns `"kind": "busy"`
-and sends no query. Keep it at or below the group's `hardConcurrencyLimit` plus `maxQueued`,
-divided by the number of replicas.
+server. A profile waiting in a Trino queue still holds one of the replica's
+`MCP_MAX_CONCURRENT_CALLS` slots. So past that many profiles at once, a call immediately returns
+`"kind": "busy"` and sends no query. Keep it at or below the group's `hardConcurrencyLimit` plus
+`maxQueued`, divided by the number of replicas.
+
+Each replica runs at most `MCP_MAX_CONCURRENT_CALLS` tool calls at once (32 by default); past
+them, a call is refused `busy` at once instead of waiting in a queue of the pod. Measured on one
+replica with one CPU, the server answers about 375 calls a second that need no Trino and spends
+about 10 ms of CPU on a call that does: the bound is reached when calls wait on Trino, not when
+the server works. Size it from Trino, not from the pod:
+
+- keep `MCP_MAX_CONCURRENT_CALLS` times the number of replicas at or below the
+  `hardConcurrencyLimit` plus `maxQueued` of the group that holds the server's `TRINO_SOURCE`, so
+  that the queue is in Trino, visible and bounded, rather than in the pods;
+- take at least `peak calls at once / MCP_MAX_CONCURRENT_CALLS` replicas, and watch
+  `mcp_trino_tool_calls_in_flight` and `mcp_trino_request_refusals_total{reason="busy"}`.
+
+A call keeps its slot until its thread ends, even when it has already answered its
+`time_budget` error: on a Trino that never answers, the slots fill up and new calls are refused
+`busy` rather than piling up threads. The budget counts from the call's arrival, and a query
+waits for Trino no longer than its budget (`TRINO_REQUEST_TIMEOUT_SECONDS`), so the slots free
+themselves within the budget.
 
 Each call of `search_columns` runs up to `MCP_SEARCH_CONCURRENCY` metadata statements at once in
 Trino. Limit them with a resource group on the server's `TRINO_SOURCE`, as for the client tag of
@@ -166,8 +184,9 @@ of the core: it is dropped and counted in `extra_dropped`.
 ### A refused request
 
 Every request refused before a tool runs writes one line, with `"event":"refused"`, and counts in
-`mcp_trino_request_refusals_total{reason}`. Real lines, a request without a token and a token
-signed by another key:
+`mcp_trino_request_refusals_total{reason}`: at the door, and for a tool call the server's limits
+refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-once-and-rate-limits)).
+Real lines, a request without a token and a token signed by another key:
 
 ```json
 {"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-sans-jeton","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
@@ -179,7 +198,8 @@ signed by another key:
 | `ts`, `event` | when, and `refused` |
 | `request_id` | as for a call; the client received it in `X-Request-Id` |
 | `reason` | why, a stable code from the table below |
-| `status` | the HTTP status of the answer; `0` over stdio |
+| `status` | the HTTP status of the answer; `0` over stdio, and for a tool call refused by the server's limits, which is answered within MCP |
+| `tool` | only for a tool call refused by the server's limits: the tool asked for |
 | `client_ip` | as for a call |
 | `subject`, `client_id` | those of a token that was verified (a refusal after the token, by an extension or by the transport); empty otherwise. A token the server could not verify names nobody, and none of its claims is written |
 
@@ -203,6 +223,8 @@ signed by another key:
 | `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired) |
 | `not_found` | 404 | a path the server does not serve |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve |
+| `busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS`; the agent receives a tool error of `kind` `busy` |
+| `rate_limited` | 0 | a tool call past the caller's or the application's rate (`MCP_RATE_LIMIT_*`); the agent receives a tool error of `kind` `rate_limited` with `retry_after_seconds` |
 
 The refusals at the door also carry `X-Reason` for the client (`unauthenticated` for the core's,
 the extension's reason otherwise); the audit's `reason` is finer. A tool that refuses a statement
@@ -311,6 +333,10 @@ server drops that variable before, says so at start and in `--check`, and emits 
 These endpoints exist over the HTTP transports only, on the health port.
 
 - `/health` never touches Trino, so a liveness probe cannot kill the server because Trino is slow.
+  Nothing `/ready` does blocks it: the readiness probe runs in a thread of its own, one at a
+  time, waited for `MCP_READY_TIMEOUT_SECONDS` (3) at most, and its answer is kept
+  `MCP_READY_CACHE_SECONDS` (5). A Trino that accepts connections and never answers makes the
+  pods not ready (`trino_timeout`), never restarted.
 - What `/ready` checks depends on the identity mode: in `jwt` mode, Trino's public `/v1/info`; in
   `impersonation` and `service` modes, a bounded `SELECT 1` as `TRINO_USER`, impersonating no
   one. The probe's queries are not counted in `mcp_trino_queries_total`, nor in its siblings.
@@ -330,8 +356,10 @@ These endpoints exist over the HTTP transports only, on the health port.
   before Trino by `reason`: `too_long`, `too_nested`, `caller_busy`, `no_worker`, `deadline` (a
   parse cut by the deadline) or `worker_failed`; never a statement or a name. It also exposes
   `mcp_trino_request_refusals_total`, the requests refused before any tool ran, by the `reason`
-  of their [audit line](#a-refused-request), and `mcp_trino_ready_checks_total`, the readiness
-  probes, by `result` (`ready` or the code of the reason). With context providers loaded, it also exposes, by provider,
+  of their [audit line](#a-refused-request) (`busy` and `rate_limited` included),
+  `mcp_trino_tool_calls_in_flight`, the tool calls running in the process, and
+  `mcp_trino_ready_checks_total`, the readiness probes, by `result` (`ready` or the code of the
+  reason). With context providers loaded, it also exposes, by provider,
   `mcp_trino_context_calls_total`, `mcp_trino_context_errors_total` (by status),
   `mcp_trino_context_call_duration_seconds`, `mcp_trino_context_cache_lookups_total` (hit or
   miss), `mcp_trino_context_cache_bytes` and `mcp_trino_context_breaker_open`. A call the tool

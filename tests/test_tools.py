@@ -37,6 +37,7 @@ from tests.tool_doubles import (
     GateTrino,
     SchemaTrino,
     YearToMonth,
+    called,
     in_request,
     with_context,
 )
@@ -61,7 +62,7 @@ class FakeClient:
             raise out
         return out
 
-    def ping(self):
+    def ping(self, timeout=None):
         if self._raises:
             raise self._raises
 
@@ -644,7 +645,7 @@ def test_audit_records_an_exception_raised_by_a_tool_then_reraises():
         raise RuntimeError("kaboom")
 
     with pytest.raises(RuntimeError):
-        audited(audit, boom)()
+        called(audited(audit, boom))()
     assert audit.events[0].ok is False and audit.events[0].error == "RuntimeError"
 
 
@@ -828,7 +829,7 @@ def test_a_call_past_its_budget_has_kind_time_budget(monkeypatch):
         now[0] += 8
         return json.dumps({"ok": 1})
 
-    out = json.loads(audited(None, slow, budget_seconds=7)())
+    out = json.loads(called(audited(None, slow, budget_seconds=7))())
     assert out["kind"] == "time_budget" and "time budget" in out["error"]
 
 

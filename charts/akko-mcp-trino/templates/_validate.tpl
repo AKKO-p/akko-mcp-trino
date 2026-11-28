@@ -37,6 +37,14 @@ something open renders, and NOTES.txt says what it leaves open (mcp-trino.warnin
 {{- end }}
 {{- end }}
 
+{{- /* /ready must answer before the kubelet gives up on it. */}}
+{{- $ready := $v.limits.readyTimeoutSeconds | default 3 }}
+{{- with $v.readinessProbe }}
+{{- if and .timeoutSeconds (ge (float64 $ready) (float64 .timeoutSeconds)) }}
+{{- fail (printf "limits.readyTimeoutSeconds=%v is not under readinessProbe.timeoutSeconds=%v: the kubelet would give up on /ready before it answers; set it lower, or raise the probe's timeout." $ready .timeoutSeconds) }}
+{{- end }}
+{{- end }}
+
 {{- /* The tools exposed: the server's own rules, at render time. */}}
 {{- $sets := include "mcp-trino.toolsets" . | fromJson }}
 {{- range ($v.server.toolsets | default list) }}

@@ -9,7 +9,9 @@ message is Trino's, whole; the kind is what an agent can act on:
 * a right refused by the identity provider or the server (``PermissionError``) is
   ``permission`` too;
 * the server's own refusals are ``invalid_argument``, ``read_only`` and ``time_budget``,
-  and ``busy`` when a tool already runs as many calls as it may: try again later;
+  ``busy`` when the server or a tool already runs as many calls as it may, and
+  ``rate_limited`` when the caller or its application made more calls than the server's
+  rate allows (``retry_after_seconds`` says when one more passes): try again later;
 * an engine that could not answer (internal error, connection lost) is ``unavailable``,
   which says nothing about the statement: it is neither valid nor invalid.
 
@@ -28,6 +30,7 @@ INVALID_ARGUMENT = "invalid_argument"
 READ_ONLY = "read_only"
 TIME_BUDGET = "time_budget"
 BUSY = "busy"
+RATE_LIMITED = "rate_limited"
 UNAVAILABLE = "unavailable"
 OTHER = "other"
 PERMISSION = "permission"

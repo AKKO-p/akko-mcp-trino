@@ -209,7 +209,7 @@ def test_stdio_uses_trinos_identity_for_admission_and_audit(token, required):
 
     async def call_next(ctx):
         assert binding.get() == "bound"
-        tool("stdio")
+        await tool("stdio")
 
     async def calls():
         middleware = mcp.middleware[0]

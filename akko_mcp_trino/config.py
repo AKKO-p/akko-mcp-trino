@@ -166,6 +166,27 @@ DEFAULT_PROFILE_CLIENT_TAG = "mcp-profile"
 # call waiting in Trino holds one of the threads every tool shares.
 DEFAULT_PROFILE_MAX_CONCURRENT = 4
 MAX_PROFILE_MAX_CONCURRENT = 64
+# The tool calls one process runs at once, each in a thread of its own (MCP_MAX_CONCURRENT_CALLS),
+# and the most it may be set to. Past them a call is refused at once (``busy``), never queued: a
+# call that needs no Trino never waits behind calls stuck on a Trino that does not answer. 32
+# stays under the 40 threads the SDK shared before 0.9.0, the ceiling measured at load, and
+# well above what one Trino coordinator serves at once for one source.
+DEFAULT_MAX_CONCURRENT_CALLS = 32
+MAX_MAX_CONCURRENT_CALLS = 1024
+# The readiness probe: how long it waits for Trino (under the 5 s the chart gives /ready), and
+# how long its answer is kept, so that frequent probes do not each reach Trino.
+DEFAULT_READY_TIMEOUT_SECONDS = 3.0
+DEFAULT_READY_CACHE_SECONDS = 5.0
+# The rate limits of tool calls, per process: a bucket of BURST calls, refilled at PER_MINUTE
+# calls a minute, for each caller and for each client application; a PER_MINUTE of 0 turns one
+# off. The caller's limit is on by default and wide (10 calls a second, 60 at once): an agent
+# answering a question makes a few calls, an agent in a loop makes hundreds. The client's is off
+# by default: every user of one host application may share its client id.
+DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE = 600
+DEFAULT_RATE_LIMIT_CALLER_BURST = 60
+DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE = 0
+DEFAULT_RATE_LIMIT_CLIENT_BURST = 600
+MAX_RATE_LIMIT_BURST = 1000000
 # What a client tag may hold: Trino splits the tags on commas.
 _CLIENT_TAG_RE = re.compile(r"[A-Za-z0-9_.:=/-]{1,100}")
 # The longest statement an agent may send, and the deepest its brackets may nest, both checked
@@ -439,6 +460,17 @@ class Config:
     # The time budget of the aggregate query of `profile_table`; 0: the smallest of the others.
     profile_timeout_seconds: float = 0.0
     profile_max_concurrent: int = DEFAULT_PROFILE_MAX_CONCURRENT
+    # The tool calls this process runs at once; past them a call is refused ``busy`` at once.
+    max_concurrent_calls: int = DEFAULT_MAX_CONCURRENT_CALLS
+    # /ready: the longest it waits for Trino, and how long its answer is kept.
+    ready_timeout_seconds: float = DEFAULT_READY_TIMEOUT_SECONDS
+    ready_cache_seconds: float = DEFAULT_READY_CACHE_SECONDS
+    # The rate limits of tool calls in this process, per caller and per client application:
+    # calls a minute (0: no limit) and the calls a burst may make at once.
+    rate_limit_caller_per_minute: int = DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE
+    rate_limit_caller_burst: int = DEFAULT_RATE_LIMIT_CALLER_BURST
+    rate_limit_client_per_minute: int = DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE
+    rate_limit_client_burst: int = DEFAULT_RATE_LIMIT_CLIENT_BURST
     # The raw `MCP_VISIBILITY_ENABLED`, kept only to refuse `false`: the filter by Trino's
     # rights cannot be turned off.
     visibility_switch: str = ""
@@ -675,6 +707,8 @@ class Config:
             ("MCP_JWKS_TIMEOUT_SECONDS", self.jwks_timeout_seconds),
             ("MCP_JWKS_CACHE_SECONDS", self.jwks_cache_seconds),
             ("MCP_JWKS_MIN_REFRESH_SECONDS", self.jwks_min_refresh_seconds),
+            ("MCP_READY_TIMEOUT_SECONDS", self.ready_timeout_seconds),
+            ("MCP_READY_CACHE_SECONDS", self.ready_cache_seconds),
         ):
             # nan passes every comparison as false, so it would escape every bound below.
             if not math.isfinite(value):
@@ -704,6 +738,40 @@ class Config:
                 found.append(
                     f"{setting}={text!r}: set true, false or the path of a CA bundle "
                     "(case does not matter)"
+                )
+        return found
+
+    def _execution_problems(self) -> list[str]:
+        """The calls at once, the readiness probe and the rate limits, each within its bounds."""
+        found = []
+        if not 1 <= self.max_concurrent_calls <= MAX_MAX_CONCURRENT_CALLS:
+            found.append(
+                f"MCP_MAX_CONCURRENT_CALLS={self.max_concurrent_calls}: the server runs 1 to "
+                f"{MAX_MAX_CONCURRENT_CALLS} tool calls at once"
+            )
+        if not self.ready_timeout_seconds > 0:
+            found.append(
+                f"MCP_READY_TIMEOUT_SECONDS={self.ready_timeout_seconds:g}: "
+                "the readiness probe needs more than 0 seconds"
+            )
+        if not self.ready_cache_seconds >= 0:
+            found.append(
+                f"MCP_READY_CACHE_SECONDS={self.ready_cache_seconds:g}: "
+                "an answer is kept 0 seconds (not kept) or more"
+            )
+        for scope, per_minute, burst in (
+            ("CALLER", self.rate_limit_caller_per_minute, self.rate_limit_caller_burst),
+            ("CLIENT", self.rate_limit_client_per_minute, self.rate_limit_client_burst),
+        ):
+            if per_minute < 0:
+                found.append(
+                    f"MCP_RATE_LIMIT_{scope}_PER_MINUTE={per_minute}: "
+                    "a rate is 0 (no limit) or more calls a minute"
+                )
+            if not 1 <= burst <= MAX_RATE_LIMIT_BURST:
+                found.append(
+                    f"MCP_RATE_LIMIT_{scope}_BURST={burst}: a burst is 1 to "
+                    f"{MAX_RATE_LIMIT_BURST} calls"
                 )
         return found
 
@@ -777,6 +845,7 @@ class Config:
                 f"MCP_PROFILE_MAX_CONCURRENT={self.profile_max_concurrent}: profile_table runs "
                 f"1 to {MAX_PROFILE_MAX_CONCURRENT} calls at once"
             )
+        found.extend(self._execution_problems())
         modes = self.allowed_profile_modes()
         if not modes or not set(modes) <= set(PROFILE_MODES):
             found.append(
@@ -908,6 +977,8 @@ class Config:
         invalid: list[str] = []  # filled while the arguments are read, passed last
         jwks_min_refresh = os.environ.get("MCP_JWKS_MIN_REFRESH_SECONDS", "")
         jwks_min_refresh = jwks_min_refresh or str(DEFAULT_JWKS_MIN_REFRESH_SECONDS)
+        caller_rate = os.environ.get("MCP_RATE_LIMIT_CALLER_PER_MINUTE", "")
+        client_rate = os.environ.get("MCP_RATE_LIMIT_CLIENT_PER_MINUTE", "")
         return Config(
             trino_host=os.environ.get("TRINO_HOST", "localhost"),
             trino_port=int(os.environ.get("TRINO_PORT", "8080")),
@@ -1067,6 +1138,23 @@ class Config:
             profile_timeout_seconds=float(os.environ.get("MCP_PROFILE_TIMEOUT_SECONDS", "0")),
             profile_max_concurrent=int(
                 os.environ.get("MCP_PROFILE_MAX_CONCURRENT", str(DEFAULT_PROFILE_MAX_CONCURRENT))
+            ),
+            max_concurrent_calls=int(
+                os.environ.get("MCP_MAX_CONCURRENT_CALLS", str(DEFAULT_MAX_CONCURRENT_CALLS))
+            ),
+            ready_timeout_seconds=float(
+                os.environ.get("MCP_READY_TIMEOUT_SECONDS", str(DEFAULT_READY_TIMEOUT_SECONDS))
+            ),
+            ready_cache_seconds=float(
+                os.environ.get("MCP_READY_CACHE_SECONDS", str(DEFAULT_READY_CACHE_SECONDS))
+            ),
+            rate_limit_caller_per_minute=int(caller_rate or DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE),
+            rate_limit_caller_burst=int(
+                os.environ.get("MCP_RATE_LIMIT_CALLER_BURST", str(DEFAULT_RATE_LIMIT_CALLER_BURST))
+            ),
+            rate_limit_client_per_minute=int(client_rate or DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE),
+            rate_limit_client_burst=int(
+                os.environ.get("MCP_RATE_LIMIT_CLIENT_BURST", str(DEFAULT_RATE_LIMIT_CLIENT_BURST))
             ),
             visibility_switch=os.environ.get("MCP_VISIBILITY_ENABLED", ""),
             env_problems=tuple(invalid),
