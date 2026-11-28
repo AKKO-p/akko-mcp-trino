@@ -60,8 +60,9 @@ Mesures dans un bac à sable avec le SDK officiel comme client, Trino sur un CPU
 
 Le serveur est rarement le goulot : c'est Trino. Dimensionnez d'abord les réplicas pour la
 disponibilité (deux au moins, pour qu'un réponde pendant que l'autre redémarre), puis pour la
-concurrence : un réplica exécute au plus 40 appels de tool à la fois (les fils d'exécution du
-SDK), donc gardez `réplicas ≥ appels simultanés en pointe / 30`. Dimensionnez ensuite Trino et
+concurrence : un réplica exécute `MCP_MAX_CONCURRENT_CALLS` appels de tool à la fois (32 par
+défaut) et répond `busy` au-delà, donc gardez `réplicas ≥ appels simultanés en pointe /
+MCP_MAX_CONCURRENT_CALLS`, avec une marge. Dimensionnez ensuite Trino et
 ses groupes de ressources, là où se règle la vraie capacité (voir
 [Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)).
 

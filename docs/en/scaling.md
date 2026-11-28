@@ -56,8 +56,9 @@ Measured in a sandbox with the official SDK as the client, Trino on one CPU:
 | calls with a light Trino query | about 10 calls/s, Trino at its one CPU while the server used under 0.2 CPU |
 
 The server is rarely the bottleneck: Trino is. Size the replicas for availability first (two at
-least, so that one serves while the other restarts), then for concurrency: a replica runs 40 tool
-calls at once at most (the SDK's worker threads), so keep `replicas ≥ calls at once at peak / 30`.
+least, so that one serves while the other restarts), then for concurrency: a replica runs `MCP_MAX_CONCURRENT_CALLS`
+tool calls at once (32 by default) and answers `busy` past them, so keep
+`replicas ≥ calls at once at peak / MCP_MAX_CONCURRENT_CALLS`, with a margin.
 Then size Trino and its resource groups, which is where the real capacity is set (see
 [Operations](operations.md#scaling-and-resource-groups)).
 
