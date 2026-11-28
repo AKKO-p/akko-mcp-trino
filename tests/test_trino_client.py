@@ -1445,4 +1445,3 @@ def test_the_silenced_host_is_the_one_urllib3_names(recwarn, configured, named):
             stacklevel=1,
         )
     assert [str(w.message).split("'")[1] for w in recwarn] == ["other.example"]
-
