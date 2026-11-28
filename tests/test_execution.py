@@ -329,10 +329,8 @@ def test_a_slot_is_held_by_a_thread_until_it_really_ends():
 
 
 def test_a_coroutine_tool_takes_a_slot_too():
-    release = asyncio.Event
-
     async def scenario():
-        hold = release()
+        hold = asyncio.Event()
         gate = CallGate(1)
 
         async def waits() -> str:
@@ -616,9 +614,9 @@ def test_a_refused_call_takes_nothing_from_the_buckets():
     for _ in range(3):
         assert _payload(asyncio.run(_as("alice", tool, client_id="x")))["kind"] == "busy"
     gate._max = 4
-    assert [asyncio.run(_as("alice", tool, client_id="x")) for _ in range(1)] == ["{}"]
-    # the client's bucket (burst 1) is now empty: the next call is refused by it, and the
-    # caller's call is given back
+    assert asyncio.run(_as("alice", tool, client_id="x")) == "{}", "the buckets are still full"
+    # the client's bucket (burst 1) is now empty: the next call is refused by it, and takes
+    # nothing from the caller's bucket either, which still holds one call of its two
     assert _payload(asyncio.run(_as("alice", tool, client_id="x")))["kind"] == "rate_limited"
     assert gate._callers.wait("alice") == 0
 

@@ -68,6 +68,7 @@ bash lint-vendor-neutral.sh   # échoue si le paquet importe quoi que ce soit de
 pytest                        # une couverture des lignes ou des branches sous 100 % fait échouer l'exécution
 integration/run.sh            # en conditions réelles : Keycloak, Trino et trois serveurs dans Docker, puis supprimés
 integration/names/run.sh      # en conditions réelles : les tools de métadonnées sur des noms comme orders$snapshots, puis supprimés
+integration/execution/run.sh  # en conditions réelles : /ready sur un Trino figé, busy, les budgets, l'annulation, la limite de débit, puis supprimés
 python -m build --no-isolation && twine check dist/*
 akko-mcp-trino --check        # la configuration effective, sans secret ; code 2 si le serveur ne démarrerait pas
 ```

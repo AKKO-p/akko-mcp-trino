@@ -66,6 +66,7 @@ bash lint-vendor-neutral.sh   # fails if the package imports anything product-sp
 pytest                        # line or branch coverage below 100% fails the run
 integration/run.sh            # live: Keycloak, Trino and three servers in Docker, then removed
 integration/names/run.sh      # live: the metadata tools on names such as orders$snapshots, then removed
+integration/execution/run.sh  # live: /ready on a frozen Trino, busy, the budgets, cancellation, the rate limit, then removed
 python -m build --no-isolation && twine check dist/*
 akko-mcp-trino --check        # effective configuration, no secrets; exit 2 if it would not start
 ```
