@@ -43,6 +43,7 @@ Ces pages décrivent `main`. La documentation d'une version publiée se trouve �
 | [Sécurité](security.md) | ce que couvre la lecture seule, Trino d'abord, les instructions qu'un agent peut envoyer |
 | [Exploitation](operations.md) | groupes de ressources, refus, avertissements, audit, santé, métriques, montées de version |
 | [Plusieurs instances et dimensionnement](scaling.md) | révisions du protocole et affinité, dimensionner un réplica, un arrêt propre, mises à jour, autoscaling |
+| [Politique de versions](versioning.md) | numéros de version, ce qui peut casser, durée de prise en charge |
 
 ## Comprendre
 
