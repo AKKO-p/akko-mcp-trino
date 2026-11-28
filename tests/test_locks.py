@@ -809,3 +809,6 @@ def test_the_release_publishes_the_chart_signed_with_its_checksum() -> None:
     assert 'helm push ./*.tgz "$CHARTS"' in publish and "cosign sign --yes" in publish
     assert "cosign sign-blob --yes --bundle" in publish
     assert "./*.tgz ./*.sha256 ./*.sigstore.json" in publish
+    # and its signed build provenance, attached to the OCI artifact.
+    assert "subject-digest: ${{ steps.push.outputs.digest }}" in publish
+    assert "push-to-registry: true" in publish

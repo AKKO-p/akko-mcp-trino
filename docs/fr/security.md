@@ -255,6 +255,8 @@ CHART=A.B.C              # the chart version of that release (its appVersion is 
 helm pull oci://ghcr.io/akko-p/charts/akko-mcp-trino --version "$CHART"
 cosign verify --certificate-identity "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
   "ghcr.io/akko-p/charts/akko-mcp-trino:$CHART"
+cosign verify-attestation --type slsaprovenance1 --certificate-identity "$IDENTITY" \
+  --certificate-oidc-issuer "$ISSUER" "ghcr.io/akko-p/charts/akko-mcp-trino:$CHART" > /dev/null
 gh release download "v$VERSION" --repo AKKO-p/akko-mcp-trino --pattern "akko-mcp-trino-$CHART.tgz*"
 sha256sum -c "akko-mcp-trino-$CHART.tgz.sha256"
 cosign verify-blob --bundle "akko-mcp-trino-$CHART.tgz.sigstore.json" \

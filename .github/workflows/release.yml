@@ -410,14 +410,15 @@ jobs:
           name: chart
           path: chart/
   chart-publish:
-    # The chart on GHCR as an OCI artifact, signed by cosign without a key, and attached to the
-    # release with its SHA-256 and its Sigstore bundle.
+    # The chart on GHCR as an OCI artifact, signed by cosign without a key, with its signed build
+    # provenance, and attached to the release with its SHA-256 and its Sigstore bundle.
     needs: [ref, chart]
     runs-on: ubuntu-latest
     permissions:
       contents: write
       packages: write
       id-token: write
+      attestations: write
     env:
       HELM_VERSION: v3.20.2
       HELM_SHA256: 258e830a9e613c8a7a302d6059b4bb3b9758f2f3e1bb8ea0d707ce10a9a72fea
@@ -438,6 +439,7 @@ jobs:
         with:
           cosign-release: v3.1.4
       - name: push the chart to GHCR and sign it there
+        id: push
         env:
           CHARTS: ${{ needs.ref.outputs.charts }}
           GH_TOKEN: ${{ github.token }}
@@ -451,7 +453,14 @@ jobs:
           test -n "$digest"
           printf '%s' "$GH_TOKEN" | cosign login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           cosign sign --yes "${CHARTS#oci://}/$name@$digest"
+          echo "subject=${CHARTS#oci://}/$name" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           rm push.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+        with:
+          subject-name: ${{ steps.push.outputs.subject }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
       - name: attach the chart to the release, with its SHA-256 and its Sigstore bundle
         env:
           GH_TOKEN: ${{ github.token }}
