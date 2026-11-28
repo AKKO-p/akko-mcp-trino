@@ -522,16 +522,7 @@ class TrinoClient:
         self._metrics = metrics
         self._identity = identity if identity is not None else resolve_identity(config)
         self._tags = tags
-        # Given to every query: `stop_queries` cancels them all when the server stops.
-        self._stopping = Cancellation()
         quiet_unverified_trino(config)
-
-    def stop_queries(self) -> None:
-        """Cancel in Trino every query running now, and refuse every later one: the
-        server is stopping and no answer will reach its caller. Returns once the cancels
-        are sent, or after ``TRINO_REQUEST_TIMEOUT_SECONDS`` at most."""
-        self._stopping.cancel()
-        self._stopping.wait(self._config.trino_request_timeout)
 
     def ping(self, timeout: float = INFO_TIMEOUT_SECONDS) -> None:
         """Readiness, as the identity mode checks it, every query and request of it within
@@ -604,8 +595,11 @@ class TrinoClient:
         Trino client's ``execute`` waits on until the first rows), or its last page read
         just as the budget ran out. ``cancel``, when given, stops it the same way, at once,
         and it then raises `QueryCancelled`, never the call's error. ``stopping``, the
-        cancellation of the tool call the query runs for, stops it the same way, and so does
-        the stop of the server (`stop_queries`)."""
+        cancellation of the tool call the query runs for, stops it the same way: the server
+        that stops cancels it so (`CallGate.cancel_all`)."""
+        if budget <= 0 and cancel is None and stopping is None:
+            cursor.execute(sql, params)
+            return cursor.fetchmany(limit)
         expired, done, cancelled = threading.Event(), threading.Event(), threading.Event()
         executing = threading.Event()
 
@@ -642,7 +636,7 @@ class TrinoClient:
         if timer is not None:
             timer.daemon = True
             timer.start()
-        forgets = [c.watch(stop) for c in (cancel, stopping, self._stopping) if c is not None]
+        forgets = [c.watch(stop) for c in (cancel, stopping) if c is not None]
 
         def forget() -> None:
             for one in forgets:

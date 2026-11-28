@@ -134,7 +134,7 @@ def build_asgi_app(
     thread, whether or not the transport stopped cleanly: uvicorn shuts the app down
     on SIGTERM and SIGINT before the process ends. ``on_stop``, when given, runs as the
     shutdown starts, before the transport stops, in a worker thread: it cancels the Trino
-    queries of the calls still running (`TrinoClient.stop_queries`), whose threads the
+    queries of the calls still running (`CallGate.cancel_all`), whose threads the
     transport waits for as it stops.
 
     Over streamable HTTP, ``MCP_STATELESS_HTTP`` (true by default) serves each request on
