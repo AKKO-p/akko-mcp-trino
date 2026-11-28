@@ -88,10 +88,11 @@ services:
       timeout: 5s
       retries: 60
       start_period: 20s
-    # Heap 768 MB (jvm.config), plus native memory: run.sh (step 4) measured its anonymous
-    # memory at 1689 to 1777 MiB at most during the checks (three runs); 2304m leaves about
-    # 30 % more. Its page cache is reclaimed, never the cause of an OOM kill.
-    mem_limit: 2304m
+    # Heap 1152 MB (jvm.config), plus native memory: with a heap of 768 MB, run.sh (step 4)
+    # measured its anonymous memory at 1689 to 1777 MiB at most during the checks (three
+    # runs), about 1 GiB besides the heap; 2816m leaves about 30 % more with the larger heap.
+    # Its page cache is reclaimed, never the cause of an OOM kill.
+    mem_limit: 2816m
 
   # The default identity mode (jwt), not named: each query runs as the caller, with
   # a token for Trino obtained by token exchange.

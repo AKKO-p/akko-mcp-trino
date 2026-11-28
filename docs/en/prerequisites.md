@@ -25,7 +25,7 @@ Optional: a Prometheus server to scrape `/metrics`.
 | Trino | 351 and later; https with the JWT authenticator for `jwt`, with a password or certificate authenticator and impersonation rules for `impersonation`, with OAuth2 for `oauth2` (stdio); http (local) or https for `service` | a recent release with the JWT and certificate authenticators, behind OPA and behind file-based rules, with row filters and column masks |
 | Policy engines | OPA (`trino-opa`), Ranger (Trino plugin), Trino file-based access control | OPA and file-based rules, with row filters and column masks |
 | Identity providers | any OIDC provider that publishes a JWKS; OAuth 2.0 Token Exchange, RFC 8693 (`jwt` mode) | Keycloak, standard token exchange |
-| MCP | protocol negotiated by the official `mcp` SDK 2.2 (initialize handshake revisions 2024-11-05 to 2025-11-25, and the stateless 2026-07-28 revision); transports `streamable-http`, `sse` and `stdio` | all three transports, official SDK client at its default revision, in CI |
+| MCP | protocol negotiated by the official `mcp` SDK 2.3 (initialize handshake revisions 2024-11-05 to 2025-11-25, and the stateless 2026-07-28 revision); transports `streamable-http`, `sse` and `stdio` | all three transports, official SDK client at its default revision, in CI |
 | MCP hosts | remote: any host that sends a bearer header; local: any stdio host | the Python SDK, the example agent |
 | Models | any: the server never talks to a model | not tested in CI; the sandbox's [agent reports](https://github.com/AKKO-p/akko-sandbox/tree/main/agent/reports) measure models that drive the tools |
 

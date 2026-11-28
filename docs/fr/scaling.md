@@ -1,0 +1,144 @@
+# Plusieurs instances et dimensionnement
+
+[English](../en/scaling.md) · **Français**
+
+Le serveur ne garde rien entre deux requêtes dont un autre réplica aurait besoin : ni cache de
+résultats, ni état d'un appelant. Plusieurs réplicas derrière un même Service, une Route ou un
+Ingress servent les mêmes clients, à condition que le transport ne garde pas de session dans un
+pod. Cette page dit comment, comment dimensionner un réplica, et comment un réplica s'arrête sans
+couper un appel ni laisser une requête dans Trino.
+
+## Révisions du protocole et sessions
+
+Un client MCP parle une révision du protocole. Le SDK officiel 2.3 les sert toutes, de deux
+façons :
+
+| Révision du client | Ce que le client envoie | Servi par |
+|---|---|---|
+| 2026-07-28 | chaque requête seule, sans poignée de main ni `Mcp-Session-Id` | n'importe quel réplica, quel que soit le réglage ci-dessous |
+| 2024-11-05 à 2025-11-25 | une poignée de main `initialize`, puis ses requêtes | n'importe quel réplica avec `MCP_STATELESS_HTTP=true` (le défaut) ; avec `false`, seulement le réplica qui garde sa session |
+
+`MCP_STATELESS_HTTP=true`, le défaut depuis la 0.9.0, sert chaque requête du streamable HTTP
+seule, sans session. Un client d'une révision 2025 ne reçoit pas de `Mcp-Session-Id`, et chaque
+réplica répond à chacune de ses requêtes. Le serveur n'envoie aucune requête au client (ni
+sampling, ni elicitation) et aucune notification en dehors d'un appel : une session ne
+porterait rien. Le client perd le flux qu'il peut ouvrir par `GET` pour ces notifications : le
+serveur répond `405`, ce que le client officiel accepte.
+
+Avec `MCP_STATELESS_HTTP=false`, la session vit dans la mémoire d'un pod. Un client dont la
+requête suivante atteint un autre pod reçoit `404 Session not found`, et le client officiel
+n'ouvre pas de nouvelle session : le MCP host affiche l'erreur. Un tel déploiement a besoin
+d'une affinité qui envoie toutes les connexions d'un client au même pod :
+
+| Devant le serveur | Affinité |
+|---|---|
+| Service Kubernetes (clients dans le cluster) | `service.sessionAffinity: ClientIP` dans la chart (`sessionAffinityTimeoutSeconds`, 10800 s par défaut) |
+| Route OpenShift | le cookie du routeur, par défaut, pour les MCP hosts qui renvoient les cookies ; sinon `haproxy.router.openshift.io/balance: source` et `haproxy.router.openshift.io/disable_cookies: "true"` dans `route.annotations` |
+| ingress-nginx | `nginx.ingress.kubernetes.io/upstream-hash-by: "$remote_addr"`, ou son affinité par cookie |
+
+Une affinité par adresse du client envoie au même pod tous les clients placés derrière un même
+NAT ou un même proxy. Et une session disparaît avec son pod, à une mise à jour comme à une
+panne : le SDK ne propose pas de stockage partagé des sessions. Le transport `sse` garde
+toujours sa session dans un pod, et demande lui aussi une affinité.
+
+Avec plus d'un réplica (`replicaCount`, ou `autoscaling.maxReplicas`), les notes de la chart
+avertissent quand le transport garde des sessions et que le Service ne pose aucune affinité.
+Elles avertissent au lieu de refuser : un déploiement dont tous les clients parlent 2026-07-28
+fonctionne sans l'un ni l'autre.
+
+## Dimensionner un réplica
+
+Mesures dans un bac à sable avec le SDK officiel comme client, Trino sur un CPU :
+
+| Mesure | Valeur |
+|---|---|
+| appels qui n'atteignent jamais Trino (une écriture refusée), un réplica d'un CPU | environ 375 appels/s, p95 sous 130 ms à 32 clients |
+| la même chose, deux et trois réplicas | 450 à 600 appels/s, limités par l'unique client de charge |
+| mémoire d'un réplica | 70 à 135 Mio au repos et en charge |
+| réponses à très grosses cellules (environ 1,4 Mo par ligne) en même temps | un réplica de 512 Mio en a tenu 4 et a été tué par manque de mémoire à 8 ; un réplica de 768 Mio en a tenu 12 |
+| appels avec une requête Trino légère | environ 10 appels/s, Trino à son unique CPU pendant que le serveur restait sous 0,2 CPU |
+
+Le serveur est rarement le goulot : c'est Trino. Dimensionnez d'abord les réplicas pour la
+disponibilité (deux au moins, pour qu'un réponde pendant que l'autre redémarre), puis pour la
+concurrence : un réplica exécute `MCP_MAX_CONCURRENT_CALLS` appels de tool à la fois (32 par
+défaut) et répond `busy` au-delà, donc gardez `réplicas ≥ appels simultanés en pointe /
+MCP_MAX_CONCURRENT_CALLS`, avec une marge. Dimensionnez ensuite Trino et
+ses groupes de ressources, là où se règle la vraie capacité (voir
+[Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)).
+
+| Usage | requests | limits | Réplicas |
+|---|---|---|---|
+| test, démonstration (les défauts de la chart) | `100m` / `192Mi` | `1` / `768Mi` | 1, ou 2 pour essayer une bascule |
+| production ([`ci/production-values.yaml`](../../charts/akko-mcp-trino/ci/production-values.yaml)) | `250m` / `384Mi` | `1` / `768Mi` | 2 à 6 par l'autoscaler, un budget de perturbation, répartis sur les nœuds et les zones |
+
+## Un arrêt propre
+
+Kubernetes arrête un pod par SIGTERM, le retire des points d'accès du Service au même moment, et
+le tue une fois `terminationGracePeriodSeconds` écoulé. Le serveur alors :
+
+1. sert encore pendant `MCP_SHUTDOWN_DELAY_SECONDS` (`shutdown.delaySeconds`, 5 s par défaut),
+   chaque réponse fermant sa connexion (`Connection: close`), pendant que les points d'accès
+   quittent les répartiteurs : chaque client ouvre une nouvelle connexion pour sa requête
+   suivante, qui atteint un autre réplica. Aucune connexion n'est fermée sous un client qui y
+   envoie une requête ;
+2. cesse d'accepter des connexions et laisse aux appels en cours `MCP_SHUTDOWN_TIMEOUT_SECONDS`
+   (`shutdown.timeoutSeconds`) pour finir et répondre. Non posé, c'est le plus long qu'un appel
+   peut durer : `MCP_CALL_TIMEOUT_SECONDS`, sinon `TRINO_QUERY_TIMEOUT_SECONDS`, sinon 120 s ;
+3. au-delà, arrête les appels encore en cours, annule leurs requêtes dans Trino, et s'arrête.
+   Aucune requête ne reste à tourner jusqu'à la limite propre de Trino.
+
+La chart calcule le délai de grâce à partir de ces trois étapes : le délai, le temps d'arrêt,
+une requête vers Trino pour les annulations (`trino.requestTimeoutSeconds`, 30 s par défaut) et
+`shutdown.marginSeconds`, soit 165 s avec les défauts. Un délai de grâce plus court posé à la
+main déclenche un avertissement.
+
+Le délai est celui du serveur, pas un hook `preStop` qui lance `sleep` : il ne demande aucun
+binaire dans l'image, et les réponses qu'il sert ferment leur connexion, ce qu'un `sleep` ne
+sait pas faire. Un second SIGTERM, ou SIGINT, arrête aussitôt. Sans le délai, le répartiteur
+envoie encore un instant de nouvelles connexions au pod qui s'arrête, et elles sont refusées :
+dans le bac à sable, 15 clients sur 24 ont été perdus pendant une mise à jour avec
+`shutdown.delaySeconds: 0`, aucun avec 5.
+
+Dans le bac à sable, la requête d'un appel encore en cours au-delà d'un temps d'arrêt de 10 s a
+été annulée dans Trino (`USER_CANCELED`) 20 s après son départ, bien avant son propre budget de
+60 s ; avec les défauts, un appel de 60 s commencé avant l'arrêt a fini sur le pod qui
+s'arrêtait et son client a reçu la réponse.
+
+## Mises à jour et vidages de nœuds
+
+La stratégie de mise à jour de la chart est `maxUnavailable: 0` et `maxSurge: 1` : un nouveau pod
+est prêt avant qu'un ancien s'arrête, puis l'ancien s'arrête proprement comme ci-dessus. Le
+Deployment garde 3 anciens ReplicaSets pour un retour arrière (`revisionHistoryLimit`), là où
+Kubernetes en garde 10 : chacun compte dans le quota du namespace. Avec le
+transport sans état par défaut, un client continue de fonctionner pendant la mise à jour : son
+appel en cours finit sur l'ancien pod, et sa requête suivante atteint un nouveau. Dans le bac à
+sable, 24 clients en charge (12 en 2026-07-28, 8 d'une révision 2025, 4 qui interrogeaient Trino)
+ont traversé la mise à jour de trois réplicas sans une erreur, et la suppression d'un pod aussi.
+
+Ce qui reste perdu :
+
+- un appel coupé par SIGKILL : un pod supprimé avec `--grace-period=0 --force`, tué par le noyau
+  par manque de mémoire, ou au-delà de son délai de grâce. Son client attend son délai de
+  lecture ; dans le bac à sable, 2 clients sur 24 ont perdu ainsi un appel en vol, les autres ont
+  continué sur les autres réplicas ;
+- un appel plus long que le temps d'arrêt : son client reçoit une erreur, et sa requête est
+  annulée ;
+- avec `MCP_STATELESS_HTTP=false` ou `sse`, toutes les sessions du pod qui s'arrête : le client
+  d'une révision 2025 reçoit `404 Session not found` à sa requête suivante.
+
+Pour les vidages de nœuds, posez `podDisruptionBudget.enabled: true` avec `maxUnavailable: 1` ;
+avec plus d'un réplica, les notes avertissent tant qu'il est désactivé. `podAntiAffinity: soft`,
+le défaut, répartit les réplicas sur les nœuds quand c'est possible, et `hard` impose un réplica
+par nœud. Ajoutez des `topologySpreadConstraints` pour les répartir sur les zones.
+
+## Autoscaling
+
+`autoscaling.enabled: true` ajoute un HorizontalPodAutoscaler (`autoscaling/v2`) entre
+`minReplicas` (2) et `maxReplicas` (6), sur le CPU à `targetCPUUtilizationPercentage` (70) de
+`resources.requests.cpu`, qui doit alors être posé : le rendu le refuse sinon. Une cible mémoire
+est désactivée par défaut : un processus Python rend peu de mémoire, elle ferait monter le
+nombre de réplicas et rarement descendre. Le Deployment laisse alors le nombre de réplicas à
+l'autoscaler.
+
+Ajouter des réplicas au serveur n'ajoute aucune capacité à Trino : un autoscaler sur le serveur
+n'aide que si Trino a de la place pour plus de requêtes à la fois.

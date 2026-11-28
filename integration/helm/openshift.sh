@@ -2,7 +2,7 @@
 # The chart's live proof on OpenShift, in the current project only: no namespace and no
 # cluster-scoped object is created, so it runs with a project member's rights (a
 # developer sandbox, for example) and within a quota (about 0.8 CPU of requests and
-# 2.5 GiB of memory at most, one pass at a time). The machine that runs it needs bash,
+# 4 GiB of memory at most, one pass at a time). The machine that runs it needs bash,
 # helm, oc or kubectl, openssl and curl; no python.
 #
 # Three passes, each removed before the next. Every MCP call goes through the edge

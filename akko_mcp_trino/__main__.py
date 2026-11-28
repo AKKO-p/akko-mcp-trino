@@ -47,6 +47,7 @@ from .otel import DROPPED_NOTICE
 from .parse_pool import close_all as close_parse_pools
 from .plugins import tool_registrars
 from .server import build_server
+from .shutdown import Drain, serve
 from .trino_client import resolve_identity
 
 
@@ -144,6 +145,16 @@ def check_config(config: Config, *, strict: bool = False) -> int:
             if config.call_timeout_seconds > 0
             else "none"
         ),
+        "instances: "
+        + (
+            "streamable HTTP without a session (MCP_STATELESS_HTTP): any replica answers"
+            if config.stateless_http
+            else "streamable HTTP with sessions kept in this process: clients of a 2025 "
+            "revision need an affinity to one replica"
+        )
+        + f"; on SIGTERM {config.shutdown_delay_seconds:g} s of answers that close their "
+        f"connection, then {config.shutdown_timeout():g} s for the calls in flight, then their "
+        "Trino queries are cancelled",
         f"agent SQL: up to {config.max_sql_chars} characters, brackets nested "
         f"{config.max_sql_nesting} deep at most, refused past either before it is parsed; "
         f"parsed by {config.sql_parse_workers} worker processes within "
@@ -243,6 +254,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         log.warning(DROPPED_NOTICE)
 
     logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines carry request URLs
+    # Without a session, the SDK writes "Terminating session: None" at INFO for every request.
+    logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
     metrics = Metrics()
@@ -357,6 +370,7 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         on_shutdown=on_shutdown,
         audit=audit,
         metrics=metrics,
+        on_stop=client.stop_queries,
     )
     log.info(
         "serving transport=%s port=%d auth=%s strict=%s identity=%s extensions=%s",
@@ -367,8 +381,14 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         config.trino_identity_mode,
         ",".join(extension_names(config.extensions)) or "none",
     )
-    uvicorn.run(
-        app, host="0.0.0.0", port=config.mcp_port, log_level="warning", log_config=log_config
+    serve(
+        app,
+        host="0.0.0.0",
+        port=config.mcp_port,
+        drain=Drain(),
+        delay=config.shutdown_delay_seconds,
+        timeout=config.shutdown_timeout(),
+        log_config=log_config,
     )
 
 

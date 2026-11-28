@@ -1012,7 +1012,7 @@ def test_the_asgi_app_audits_refusals_through_the_sink_it_is_given():
     from tests.tool_doubles import core_config
 
     class _MCP:
-        def streamable_http_app(self, *, transport_security=None):
+        def streamable_http_app(self, *, transport_security=None, stateless_http=False):
             return Starlette()
 
     sink, metrics = InMemoryAudit(), Metrics()

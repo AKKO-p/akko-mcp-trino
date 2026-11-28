@@ -226,7 +226,7 @@ requête sans token et un token signé par une autre clé :
 | `host_not_allowed` | 421 | un `Host` hors de `MCP_ALLOWED_HOSTS` |
 | `origin_not_allowed` | 403 | un en-tête `Origin` alors que `MCP_ALLOWED_HOSTS` est posé |
 | `payload_too_large` | 413 | un corps au-delà de la limite du SDK |
-| `session_invalid` | 404 | une session MCP que le serveur ne connaît pas (celle d'un autre réplica, ou expirée) |
+| `session_invalid` | 404 | une session MCP que le serveur ne connaît pas (celle d'un autre réplica, ou expirée) ; seulement avec `MCP_STATELESS_HTTP=false` ou `sse` |
 | `not_found` | 404 | un chemin que le serveur ne sert pas |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | ce que refuse le transport MCP : un corps illisible, une méthode, un `Accept` ou un `Content-Type` qu'il ne sert pas |
 | `busy` | 0 | un appel de tool au-delà de `MCP_MAX_CONCURRENT_CALLS` ; l'agent reçoit une erreur de tool de `kind` `busy` |

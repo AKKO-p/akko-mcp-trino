@@ -161,6 +161,7 @@ Ces pages décrivent `main`. La documentation d'une version publiée se trouve �
 | [Configuration](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/configuration.md) | chaque variable, par thème, avec sa valeur par défaut et ses limites |
 | [Sécurité](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/security.md) | ce que couvre la lecture seule, Trino d'abord, les instructions qu'un agent peut envoyer |
 | [Exploitation](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/operations.md) | groupes de ressources, refus, avertissements, audit, santé, métriques, montées de version |
+| [Plusieurs instances et dimensionnement](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/scaling.md) | révisions du protocole et affinité, dimensionner un réplica, un arrêt propre, mises à jour, autoscaling |
 | [Notes de conception](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/design-notes.md) | pourquoi le serveur est construit ainsi, et quelques questions |
 
 La documentation existe aussi [en anglais](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/index.md). Les fichiers de référence restent
