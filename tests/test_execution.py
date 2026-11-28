@@ -547,6 +547,31 @@ def test_cancel_all_cancels_the_queries_of_every_call_in_flight():
     cancel_call(type("Call", (), {"cancellation": None})())  # a call outside a gate: nothing
 
 
+def test_cancel_all_waits_for_the_cancels_to_be_sent_within_its_bound():
+    """A server that stops returns once the cancels have reached Trino, never later than the
+    bound it gives, then the process ends."""
+    sent, slow = threading.Event(), threading.Event()
+    gate = CallGate(2)
+    stops = []
+
+    class _Call:
+        def __init__(self, stop):
+            self.cancellation = tc.Cancellation()
+            self.cancellation.watch(stop)
+
+    def quick():
+        sent.set()
+
+    gate._active.update(
+        {1: _Call(quick), 2: _Call(lambda: slow.wait(10)), 3: _Call(lambda: stops.append(1))}
+    )
+    gate._active[4] = type("Bare", (), {"cancellation": None})()  # not started: nothing to wait
+    started = time.monotonic()
+    gate.cancel_all(wait=0.3)
+    assert sent.is_set() and 0.25 <= time.monotonic() - started < 2
+    slow.set()
+
+
 # ---- rate limits per caller and per client application
 
 
