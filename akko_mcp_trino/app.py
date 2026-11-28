@@ -156,7 +156,7 @@ def build_asgi_app(
         app = mcp.sse_app(transport_security=security)
     elif config.transport == "streamable-http":
         app = mcp.streamable_http_app(
-            transport_security=security, stateless_http=config.stateless_http()
+            transport_security=security, stateless_http=config.stateless_http
         )
     else:
         raise ValueError(

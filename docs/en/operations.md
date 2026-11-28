@@ -220,7 +220,7 @@ Real lines, a request without a token and a token signed by another key:
 | `host_not_allowed` | 421 | a `Host` outside `MCP_ALLOWED_HOSTS` |
 | `origin_not_allowed` | 403 | an `Origin` header while `MCP_ALLOWED_HOSTS` is set |
 | `payload_too_large` | 413 | a body past the SDK's limit |
-| `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired) |
+| `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired); only with `MCP_STATELESS_HTTP=false` or `sse` |
 | `not_found` | 404 | a path the server does not serve |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve |
 | `busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS`; the agent receives a tool error of `kind` `busy` |

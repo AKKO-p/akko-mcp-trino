@@ -495,6 +495,9 @@ def test_the_real_transport_audits_each_refusal_and_the_call_says_who_and_which_
         **{
             **_config("streamable-http", port).__dict__,
             "allowed_hosts": f"127.0.0.1:{port}",
+            # Sessions, so that an unknown session id is refused (404) and audited: without a
+            # session (MCP_STATELESS_HTTP, the default), the transport has none to refuse.
+            "stateless_http": False,
         }
     )
     sink, metrics = InMemoryAudit(), Metrics()

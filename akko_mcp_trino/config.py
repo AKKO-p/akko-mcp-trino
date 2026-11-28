@@ -323,9 +323,10 @@ class Config:
     # it no query starts, the one running is cancelled, and the agent gets an
     # error, never a partial answer. 0 sets none.
     call_timeout_seconds: float = 120.0
-    # Streamable HTTP without a session (MCP_STATELESS_HTTP, true or false; empty: true): each
-    # request stands alone, so any replica answers it. The raw text, read by `stateless_http`.
-    stateless_http_setting: str = ""
+    # Streamable HTTP without a session (MCP_STATELESS_HTTP): each request stands alone, so any
+    # replica answers it, whatever the revision of the client. The server sends no request to
+    # the client (no sampling, no elicitation), so a session would carry nothing.
+    stateless_http: bool = DEFAULT_STATELESS_HTTP
     # SIGTERM: seconds served as before, each answer closing its connection, then the seconds
     # the calls in flight have to end before their Trino queries are cancelled (None: the
     # call budget, see `shutdown_timeout`).
@@ -524,14 +525,6 @@ class Config:
         )
         return min((b for b in budgets if b > 0), default=0.0)
 
-    def stateless_http(self) -> bool:
-        """Whether streamable HTTP serves each request on its own, without a session
-        (``MCP_STATELESS_HTTP``, true unless set to false). Any replica then answers any
-        request: a client of a 2025 revision needs no affinity. The server sends no request
-        to the client (no sampling, no elicitation), so a session would carry nothing."""
-        text = self.stateless_http_setting.strip().lower()
-        return DEFAULT_STATELESS_HTTP if not text else text == "true"
-
     def shutdown_timeout(self) -> float:
         """The seconds the calls in flight have to end after SIGTERM, before their Trino
         queries are cancelled: ``MCP_SHUTDOWN_TIMEOUT_SECONDS``, or else the longest a call
@@ -546,11 +539,6 @@ class Config:
 
     def _instance_problems(self) -> list[str]:
         found = []
-        if self.stateless_http_setting.strip().lower() not in ("", "true", "false"):
-            found.append(
-                f"MCP_STATELESS_HTTP={self.stateless_http_setting!r} is not a boolean: "
-                "set true or false (case does not matter)"
-            )
         for name, value in (
             ("MCP_SHUTDOWN_DELAY_SECONDS", self.shutdown_delay_seconds),
             ("MCP_SHUTDOWN_TIMEOUT_SECONDS", self.shutdown_timeout()),
@@ -1070,7 +1058,12 @@ class Config:
             trino_identity_mode=os.environ.get("TRINO_IDENTITY_MODE", "jwt").lower(),
             trino_password=os.environ.get("TRINO_PASSWORD", ""),
             call_timeout_seconds=float(os.environ.get("MCP_CALL_TIMEOUT_SECONDS", "120")),
-            stateless_http_setting=os.environ.get("MCP_STATELESS_HTTP", ""),
+            stateless_http=read_flag(
+                "MCP_STATELESS_HTTP",
+                os.environ.get("MCP_STATELESS_HTTP"),
+                DEFAULT_STATELESS_HTTP,
+                invalid,
+            ),
             shutdown_delay_seconds=float(
                 os.environ.get("MCP_SHUTDOWN_DELAY_SECONDS", str(DEFAULT_SHUTDOWN_DELAY_SECONDS))
             ),

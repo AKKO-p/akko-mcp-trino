@@ -148,7 +148,7 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         "instances: "
         + (
             "streamable HTTP without a session (MCP_STATELESS_HTTP): any replica answers"
-            if config.stateless_http()
+            if config.stateless_http
             else "streamable HTTP with sessions kept in this process: clients of a 2025 "
             "revision need an affinity to one replica"
         )

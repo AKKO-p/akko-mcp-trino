@@ -99,7 +99,9 @@ got the answer.
 ## Upgrades and node drains
 
 The chart's update strategy is `maxUnavailable: 0` and `maxSurge: 1`: a new pod is ready before
-an old one stops, then the old one stops cleanly as above. With the default stateless transport,
+an old one stops, then the old one stops cleanly as above. The Deployment keeps 3 old
+ReplicaSets for a rollback (`revisionHistoryLimit`), where Kubernetes keeps 10: each counts in a
+namespace's quota. With the default stateless transport,
 a client keeps working through the upgrade: its call in flight ends on the old pod, and its next
 request reaches a new one. In the sandbox, 24 clients in load (12 of 2026-07-28, 8 of a 2025
 revision, 4 querying Trino) went through the upgrade of three replicas without one error, and

@@ -366,8 +366,8 @@ def env(monkeypatch):
 
 def test_streamable_http_serves_without_a_session_by_default(env):
     config = Config.from_env()
-    assert config.stateless_http() is True
-    assert config.problems() == [] or not any("MCP_STATELESS" in p for p in config.problems())
+    assert config.stateless_http is True
+    assert not any("MCP_STATELESS" in p for p in config.problems())
 
 
 @pytest.mark.parametrize(
@@ -376,11 +376,11 @@ def test_streamable_http_serves_without_a_session_by_default(env):
 def test_the_stateless_setting_reads_true_or_false(env, text, stateless):
     env.setenv("MCP_STATELESS_HTTP", text)
     config = Config.from_env()
-    assert config.stateless_http() is stateless
+    assert config.stateless_http is stateless
     assert not any("MCP_STATELESS_HTTP" in p for p in config.problems())
 
 
-@pytest.mark.parametrize("text", ["yes", "0", "on"])
+@pytest.mark.parametrize("text", ["yes", "0", "on", ""])
 def test_a_stateless_setting_that_is_no_boolean_refuses_to_start(env, text):
     env.setenv("MCP_STATELESS_HTTP", text)
     assert f"MCP_STATELESS_HTTP={text!r} is not a boolean: set true or false" in " ".join(
@@ -448,9 +448,10 @@ class _MCP:
         return Starlette(lifespan=self._lifespan)
 
 
-@pytest.mark.parametrize(("text", "stateless"), [("", True), ("false", False)])
+@pytest.mark.parametrize(("text", "stateless"), [(None, True), ("false", False)])
 def test_the_setting_reaches_the_sdk_transport(env, text, stateless):
-    env.setenv("MCP_STATELESS_HTTP", text)
+    if text is not None:
+        env.setenv("MCP_STATELESS_HTTP", text)
     mcp = _MCP()
     build_asgi_app(Config.from_env(), mcp, auth_provider=None)
     assert mcp.stateless is stateless

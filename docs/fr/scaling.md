@@ -106,7 +106,9 @@ s'arrêtait et son client a reçu la réponse.
 ## Mises à jour et vidages de nœuds
 
 La stratégie de mise à jour de la chart est `maxUnavailable: 0` et `maxSurge: 1` : un nouveau pod
-est prêt avant qu'un ancien s'arrête, puis l'ancien s'arrête proprement comme ci-dessus. Avec le
+est prêt avant qu'un ancien s'arrête, puis l'ancien s'arrête proprement comme ci-dessus. Le
+Deployment garde 3 anciens ReplicaSets pour un retour arrière (`revisionHistoryLimit`), là où
+Kubernetes en garde 10 : chacun compte dans le quota du namespace. Avec le
 transport sans état par défaut, un client continue de fonctionner pendant la mise à jour : son
 appel en cours finit sur l'ancien pod, et sa requête suivante atteint un nouveau. Dans le bac à
 sable, 24 clients en charge (12 en 2026-07-28, 8 d'une révision 2025, 4 qui interrogeaient Trino)

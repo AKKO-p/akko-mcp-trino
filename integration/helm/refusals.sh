@@ -74,7 +74,7 @@ renders "streamable HTTP without a session by default, and the clean stop" templ
   'MCP_STATELESS_HTTP: "true"' 'MCP_SHUTDOWN_DELAY_SECONDS: "5"' 'MCP_SHUTDOWN_TIMEOUT_SECONDS: "120"' -- -f values.yaml
 renders "sessions when asked" templates/configmap.yaml 'MCP_STATELESS_HTTP: "false"' -- -f values.yaml --set server.statelessHttp=false
 renders "an upgrade waits for a ready pod, and the grace covers the delay, the calls, the cancels" templates/deployment.yaml \
-  'maxUnavailable: 0' 'maxSurge: 1' 'terminationGracePeriodSeconds: 165' -- -f values.yaml
+  'maxUnavailable: 0' 'maxSurge: 1' 'terminationGracePeriodSeconds: 165' 'revisionHistoryLimit: 3' -- -f values.yaml
 renders "the grace follows the call budget" templates/deployment.yaml 'terminationGracePeriodSeconds: 345' -- -f values.yaml --set limits.callTimeoutSeconds=300
 renders "the grace follows the query budget when calls have none" templates/deployment.yaml 'terminationGracePeriodSeconds: 105' \
   'MCP_SHUTDOWN_TIMEOUT_SECONDS: "60"' -- -f values.yaml --set limits.callTimeoutSeconds=0 -s templates/configmap.yaml

@@ -25,6 +25,10 @@ fullnameOverride: ""
 # autoscaling.enabled is true: the HorizontalPodAutoscaler owns the count.
 replicaCount: 1
 
+# The old ReplicaSets the Deployment keeps for a rollback (Kubernetes keeps 10 by default):
+# each counts in a namespace's quota of ReplicaSets.
+revisionHistoryLimit: 3
+
 # An upgrade starts a new pod and waits for it to be ready before it stops an old one, so the
 # server keeps its capacity throughout; each old pod then stops cleanly (see `shutdown`).
 strategy:

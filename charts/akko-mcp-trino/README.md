@@ -254,6 +254,7 @@ PodDisruptionBudget and the anti-affinity.
 |---|---|---|
 | `image.repository`, `image.tag`, `image.digest` | the image; the tag defaults to the chart's `appVersion`, a digest takes precedence | `akkoai/akko-mcp-trino`, `""`, `""` |
 | `replicaCount` | replicas; ignored under `autoscaling.enabled` | `1` |
+| `revisionHistoryLimit` | old ReplicaSets kept for a rollback, each counted in the namespace's quota | `3` |
 | `strategy` | the Deployment's update strategy: a new pod is ready before an old one stops | `RollingUpdate`, `maxUnavailable: 0`, `maxSurge: 1` |
 | `autoscaling.enabled`, `minReplicas`, `maxReplicas`, `targetCPUUtilizationPercentage`, `targetMemoryUtilizationPercentage`, `behavior` | a HorizontalPodAutoscaler; a target needs the matching `resources.requests` | off, `2`, `6`, `70`, `null`, `{}` |
 | `openshift` | leave the user and group to the SCC (also detected) | `false` |

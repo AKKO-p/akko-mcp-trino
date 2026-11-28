@@ -47,6 +47,10 @@
       "type": "integer",
       "minimum": 0
     },
+    "revisionHistoryLimit": {
+      "type": "integer",
+      "minimum": 0
+    },
     "strategy": {
       "type": "object",
       "description": "The Deployment's spec.strategy, as is."
