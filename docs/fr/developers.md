@@ -39,6 +39,7 @@ Chaque fichier de `akko_mcp_trino/` a une seule responsabilité et ses tests, da
 | `middleware.py` | le middleware : vérification du token, identifiant de requête, gardes et documents des extensions |
 | `extensions.py` | les points d'extension et leur chargement |
 | `transport_security.py` | le filtre de l'en-tête Host (`MCP_ALLOWED_HOSTS`) |
+| `shutdown.py` | l'arrêt propre en HTTP : des réponses qui ferment leur connexion, puis les appels en cours, puis l'annulation de leurs requêtes Trino |
 | `audit.py` | les lignes d'audit d'un appel et d'un refus, l'identifiant de requête, l'adresse du client et le client MCP déclaré, l'enregistrement et le budget de temps d'un appel |
 | `logs.py` | le format des lignes de journal (`MCP_LOG_FORMAT`) |
 | `otel.py` | la variable OpenTelemetry qui ne doit pas arrêter le serveur |
