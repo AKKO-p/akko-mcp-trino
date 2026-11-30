@@ -1,6 +1,6 @@
 # Migrating
 
-## From 0.8.7 to the next release
+## From 0.8.7 to 0.9.0
 
 Nothing is removed. A reader of the audit line of 0.8 reads the same fields, with the same
 names and values; some lines and fields are new, and some answers change:

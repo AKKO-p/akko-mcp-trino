@@ -4,7 +4,7 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.9.0] - 2026-11-30
 
 ### Added
 - Every request refused before a tool runs leaves an audit line on the `mcp.audit` logger (`"event":"refused"`) with its `request_id`, `ts`, a stable `reason`, the HTTP `status`, the client's address, and the `subject` and `client_id` of a token that was verified, never the token nor a claim of a token that was not. The reasons: `missing_token`, `invalid_token`, `token_expired`, `token_not_yet_valid`, `wrong_audience`, `wrong_issuer`, `bad_signature`, `wrong_algorithm`, `missing_claim`, `no_user_claim`, `unknown_key`, `jwks_unreachable` at the door; an extension's own (`client_not_allowed`, `insufficient_scope`); `host_not_allowed`, `origin_not_allowed`, `payload_too_large`, `session_invalid`, `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict`, `not_found` for what the transport refuses behind the door. A refusal over stdio, at start or in `oauth2` mode on a call, is audited too, with `status` 0. The new counter `mcp_trino_request_refusals_total{reason}` counts them; an extension's reason that is not a short lower-case word is counted as `extension_refused`, so that the labels stay few.
@@ -47,6 +47,9 @@ All notable changes to this project are documented here. The format follows
 - The Trino of the Helm and compose checks (`integration/`) runs with a 1152M heap in 2816Mi: with 768M in 1280Mi it was OOM-killed under a moderate load.
 - `SECURITY.md` and `SECURITY.fr.md`: 0.8.x supported, 0.7.x security fixes until 28 February 2027, 0.6.x and earlier no longer; private reports through GitHub security advisories as well as by email; acknowledgement within 48 hours, first assessment within 7 days, a fix within 30 days for critical and high severities and 90 days for others; coordinated disclosure; a section on telemetry (none is sent; the MCP SDK's OpenTelemetry instrumentation emits only when the environment installs an OpenTelemetry SDK); how to verify a release.
 - The release workflow names the GHCR repositories after the repository that runs it, in lower case, instead of a fixed owner.
+- The Helm chart 0.4.0 runs the image 0.9.0 by default (`appVersion`).
+- `akko-mcp-trino-atlas` 0.9.0 is released with the core, with no change of its own.
+- The host pages, `DOCKERHUB.md`, the examples and the Helm checks of `integration/helm/` pin 0.9.0.
 
 ### Fixed
 - `/ready` no longer blocks `/health`. The readiness probe pinged Trino in the event loop that `/health` answers on: a Trino that accepted connections and never answered froze `/health`, and the liveness probe restarted the pod in a loop. The probe now runs in a thread of its own, one at a time, waited for `MCP_READY_TIMEOUT_SECONDS` at most, its queries bounded by the same time; past it, `/ready` answers `trino_timeout`.
