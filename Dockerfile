@@ -1,7 +1,7 @@
 # The base image, pinned by the digest of its multi-platform index, the same in both stages;
 # Dependabot moves the tag and the digest. Its Python is the one of the locks (requirements/*.txt):
 # scripts/lock.sh reads it from here, and tests/test_locks.py checks that they agree.
-FROM python:3.12.16-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54 AS build
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS build
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE NOTICE ./
 COPY akko_mcp_trino ./akko_mcp_trino
@@ -25,7 +25,7 @@ RUN apt-get update \
  && pip wheel --no-cache-dir --no-deps --no-build-isolation --require-hashes \
       -r requirements/kerberos.txt -w /src/kerberos
 
-FROM python:3.12.16-slim@sha256:4840d514c583a4d3d8cad3940e68dee6f0f6f3635c12fcd0a3d74c21a5b93a54
+FROM python:3.12.16-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 LABEL org.opencontainers.image.title="akko-mcp-trino" \
       org.opencontainers.image.description="Read-only MCP server for Trino" \
       org.opencontainers.image.source="https://github.com/AKKO-p/akko-mcp-trino" \
