@@ -28,6 +28,12 @@ never the id. A serialized line never exceeds ``MAX_LINE_BYTES``: past it, the n
 of ``metadata_served``, then ``tables``, then ``query_ids`` are dropped from the end,
 counted in their ``_cut`` field, and ``line_cut`` says so; a value is never cut in two.
 
+A call's line links to the trace of whoever traced the request, when a valid W3C context
+exists, and never makes one up: ``trace_id`` and ``parent_span_id`` come from the
+``traceparent`` of the request's ``_meta`` (``trace_origin`` ``client``), else from the HTTP
+``traceparent`` header a trusted proxy set (``edge``). Declared, never verified, like
+``mcp_client``. ``tracestate`` and ``baggage`` are never read.
+
 A call may have a time budget (``bind_call(tool, budget_seconds)``): past its
 deadline, the Trino client starts no query for it and cancels the one running,
 and the tool layer answers with an error rather than with what the call had
@@ -56,6 +62,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import re
 import secrets
 import threading
 import time
@@ -95,6 +102,16 @@ _current_mcp_client: ContextVar[str] = ContextVar("mcp_current_mcp_client", defa
 # The protocol revision and the JSON-RPC id of the MCP request being handled.
 _current_rpc: ContextVar[tuple[str, str]] = ContextVar("mcp_current_rpc", default=("", ""))
 _current_mcp_session: ContextVar[str] = ContextVar("mcp_current_mcp_session", default="")
+_current_trace: ContextVar[tuple[str, str, str]] = ContextVar(
+    "mcp_current_trace", default=("", "", "")
+)
+_edge_trace: ContextVar[tuple[str, str]] = ContextVar("mcp_edge_trace", default=("", ""))
+# Where a call's trace context came from.
+TRACE_FROM_CLIENT = "client"
+TRACE_FROM_EDGE = "edge"
+TRACE_FROM_SERVER = "server"
+# A W3C traceparent of version 00: trace id, parent span id, flags; lower-case hexadecimal.
+_TRACEPARENT = re.compile(r"00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}")
 
 
 def utc_now() -> str:
@@ -209,6 +226,47 @@ def reset_current_mcp_session(token: Token) -> None:
     _current_mcp_session.reset(token)
 
 
+def parse_traceparent(value: Any) -> tuple[str, str] | None:
+    """The trace id and the parent span id of a W3C ``traceparent`` of version 00, or None
+    for anything else: another version, upper case, an id of zeros, a value not a string."""
+    match = _TRACEPARENT.fullmatch(value) if isinstance(value, str) else None
+    if match is None or set(match[1]) == {"0"} or set(match[2]) == {"0"}:
+        return None
+    return match[1], match[2]
+
+
+def current_trace() -> tuple[str, str, str]:
+    """The trace id, parent span id and origin of the call being handled; empty without a
+    valid context."""
+    return _current_trace.get()
+
+
+def set_current_trace(trace_id: str, parent_span_id: str, origin: str) -> Token:
+    """Bind the trace context of the request being handled; returns the token for reset."""
+    return _current_trace.set((trace_id, parent_span_id, origin))
+
+
+def reset_current_trace(token: Token) -> None:
+    """Clear what ``set_current_trace`` bound."""
+    _current_trace.reset(token)
+
+
+def edge_trace() -> tuple[str, str]:
+    """The trace id and parent span id of the ``traceparent`` header a trusted proxy set on
+    the HTTP request being handled; empty without one."""
+    return _edge_trace.get()
+
+
+def set_edge_trace(ids: tuple[str, str]) -> Token:
+    """Bind the trace context a trusted proxy set; returns the token for reset."""
+    return _edge_trace.set(ids)
+
+
+def reset_edge_trace(token: Token) -> None:
+    """Clear what ``set_edge_trace`` bound."""
+    _edge_trace.reset(token)
+
+
 def current_request_id() -> str | None:
     """The request id of the current request, or None outside a request."""
     return _current_request_id.get()
@@ -292,6 +350,9 @@ CORE_FIELDS = frozenset(
         "protocol_version",
         "rpc_id",
         "mcp_session",
+        "trace_id",
+        "parent_span_id",
+        "trace_origin",
         "token_id",
         "sql_sha256",
         "tables",
@@ -335,8 +396,10 @@ class AuditEvent:
     token), ``sql_sha256`` (the last statement sent for the caller), ``tables`` (named in it,
     not resolved through views), ``rows``, ``truncated`` and why (``truncated_reason``), and
     ``metadata_served``; and what the client declared of the request: ``protocol_version``,
-    ``rpc_id``, and ``mcp_session``, a digest of its session id. ``AuditEvent.of_call`` fills
-    them from the record of a call.
+    ``rpc_id``, and ``mcp_session``, a digest of its session id; and the trace it belongs
+    to, when the request carried a valid W3C context: ``trace_id``, ``parent_span_id`` and
+    ``trace_origin`` (``client``, ``edge``, or empty). ``AuditEvent.of_call`` fills the
+    fields of what the call did from the record of a call.
 
     ``extra`` holds the fields an extension adds to the line. ``call`` (what the
     call did) and ``principal`` (who it was) are there for an extension to read;
@@ -362,6 +425,9 @@ class AuditEvent:
     protocol_version: str = ""
     rpc_id: str = ""
     mcp_session: str = ""
+    trace_id: str = ""
+    parent_span_id: str = ""
+    trace_origin: str = ""
     token_id: str = ""
     sql_sha256: str = ""
     tables: tuple[str, ...] = ()
@@ -418,6 +484,9 @@ class AuditEvent:
             protocol_version=self.protocol_version,
             rpc_id=self.rpc_id,
             mcp_session=self.mcp_session,
+            trace_id=self.trace_id,
+            parent_span_id=self.parent_span_id,
+            trace_origin=self.trace_origin,
             token_id=self.token_id,
             sql_sha256=self.sql_sha256,
             tables=list(self.tables),

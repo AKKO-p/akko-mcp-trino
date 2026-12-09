@@ -61,12 +61,15 @@ from .audit import (
     RefusalEvent,
     current_client_ip,
     current_request_id,
+    parse_traceparent,
     reset_current_client_ip,
     reset_current_mcp_session,
     reset_current_request_id,
+    reset_edge_trace,
     set_current_client_ip,
     set_current_mcp_session,
     set_current_request_id,
+    set_edge_trace,
 )
 from .auth import INVALID_TOKEN, Principal, TokenVerdict, extract_bearer_token
 from .extensions import Admission, Extension, Refusal
@@ -77,6 +80,8 @@ from .identity import (
     set_current_principal,
 )
 
+# The W3C header a gateway that traces sets; read from a trusted proxy only.
+TRACEPARENT_HEADER = "traceparent"
 _REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 UNAUTHENTICATED = "unauthenticated"
 NO_TOKEN_MESSAGE = (
@@ -246,12 +251,35 @@ class AuthIdentityMiddleware:
         rid_token = set_current_request_id(request_id)
         ip_token = set_current_client_ip(client_address(scope, self._proxies))
         session_token = set_current_mcp_session(session_id_of(scope, headers))
+        edge_token = set_edge_trace(self._edge_trace(scope))
         try:
             await self._handle(scope, receive, send, headers)
         finally:
+            reset_edge_trace(edge_token)
             reset_current_mcp_session(session_token)
             reset_current_client_ip(ip_token)
             reset_current_request_id(rid_token)
+
+    def _edge_trace(self, scope: Mapping[str, Any]) -> tuple[str, str]:
+        """The trace context of the ``traceparent`` header, read only when the peer is a
+        trusted proxy: a client's own header is never taken for the gateway's. More than one
+        header, or a value that is not a valid traceparent, is ignored and counted."""
+        client = scope.get("client") or ("",)
+        if not self._proxies or not _trusted(str(client[0] or ""), self._proxies):
+            return ("", "")
+        values = [
+            value.decode("latin-1")
+            for name, value in scope.get("headers", [])
+            if name.decode("latin-1").lower() == TRACEPARENT_HEADER
+        ]
+        if not values:
+            return ("", "")
+        ids = parse_traceparent(values[0]) if len(values) == 1 else None
+        if ids is None:
+            if self._metrics is not None:
+                self._metrics.trace_context_invalid.inc()
+            return ("", "")
+        return ids
 
     async def _verdict(self, headers: Mapping[str, str], bearer: str | None) -> TokenVerdict:
         """The verification of the request's token, in a worker thread, with the reason of a

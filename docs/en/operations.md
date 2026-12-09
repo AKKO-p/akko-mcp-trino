@@ -183,6 +183,7 @@ of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line)
 | `protocol_version` | the MCP revision of the request, as the client declared it (`2025-11-25`, `2026-07-28`), 16 characters at most |
 | `rpc_id` | the JSON-RPC id of the `tools/call` request, as the client sent it, printable ASCII, 64 characters at most: the key of the call in the client's own log, if it keeps one. Declared, never verified |
 | `mcp_session` | the first 16 hexadecimal digits of the SHA-256 of the MCP session id (`Mcp-Session-Id`, or the `session_id` of an SSE message), never the id itself, which joins a request to a session; empty over stdio and over streamable HTTP without a session (`MCP_STATELESS_HTTP=true`, the 2026-07-28 revision) |
+| `trace_id`, `parent_span_id`, `trace_origin` | the W3C trace the call belongs to, when the request carried a valid context: the trace id (32 hexadecimal digits), the id of the caller's span (16), and where they came from: `client` (the `traceparent` of the request's `_meta`, as MCP defines it), `edge` (the `traceparent` header a trusted proxy set, read only when the peer is in `MCP_TRUSTED_PROXIES`), or empty. Declared, never verified, like `mcp_client`: a client may reuse another trace's id, which blurs a search and opens no access. Without a valid context, the three are empty: the server makes none up, `request_id` stays the key. `tracestate` and `baggage` are never read nor written. A `traceparent` that is not valid (another version than `00`, upper case, an id of zeros) is ignored and counted in `mcp_trino_trace_context_invalid_total` |
 | `token_id` | the token's `jti`, never the token; empty without a verified token |
 | `sql_sha256` | the SHA-256 of the statement sent to Trino for the caller. A tool that sends several keeps the last one it noted, the one that answered the agent (the aggregate of `profile_table`, the sample of `describe_table`). Trino keeps the text, and so does a policy engine that records it: the same digest joins them |
 | `tables` | the tables named in the statement, as the server parsed it, not resolved through views: a view is named, not the tables behind it. For the tables Trino really read, columns included, read Trino's event listener (`inputs_json`). `tables_cut`, right after the list, when it was cut |
@@ -414,8 +415,10 @@ These endpoints exist over the HTTP transports only, on the health port.
   parse cut by the deadline) or `worker_failed`; never a statement or a name. It also exposes
   `mcp_trino_request_refusals_total`, the requests refused before any tool ran, by the `reason`
   of their [audit line](#a-refused-request) (`busy` and `rate_limited` included),
-  `mcp_trino_tool_calls_in_flight`, the tool calls running in the process, and
-  `mcp_trino_ready_checks_total`, the readiness probes, by `result` (`ready` or the code of the
+  `mcp_trino_tool_calls_in_flight`, the tool calls running in the process,
+  `mcp_trino_trace_context_invalid_total`, the `traceparent` values ignored as not valid (in a
+  request's `_meta`, or in the header of a trusted proxy, counted once per HTTP request that
+  carries it), and `mcp_trino_ready_checks_total`, the readiness probes, by `result` (`ready` or the code of the
   reason). With context providers loaded, it also exposes, by provider,
   `mcp_trino_context_calls_total`, `mcp_trino_context_errors_total` (by status),
   `mcp_trino_context_call_duration_seconds`, `mcp_trino_context_cache_lookups_total` (hit or

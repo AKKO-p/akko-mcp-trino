@@ -17,6 +17,9 @@ names, types, values and order; the line is longer, and some fields are new:
   convenient; nothing changes either way.
 - **An extension's audit field** named like one of the new core fields is dropped and counted in
   `extra_dropped`, as for the fields of 0.9.0.
+- **Trace fields.** `trace_id`, `parent_span_id` and `trace_origin` follow `mcp_session` in a
+  call's line, empty without a trace context. Behind a gateway that traces, list it in
+  `MCP_TRUSTED_PROXIES` for its `traceparent` header to be read; a client's own header is never.
 - **Two new kinds of audit line.** `server_start` (`seq` 0) and `server_stop` frame the lines of
   each process, without `request_id`. A collector that took every `mcp.audit` line for a call or
   a refusal must read `event`.

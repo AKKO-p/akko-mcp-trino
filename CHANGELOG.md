@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows
 - `docs/audit-schema-v2.json`: the JSON schema of an audit line, which the tests check against the lines the server writes.
 - `integration/trace/`: the live proof of the traceability of the audit line, on top of the integration suite (four identity setups, stdio and HTTP, the two revisions of MCP).
 - Every process opens its audit with a `server_start` line (`seq` 0) and closes it with a `server_stop` line. `server_start` says what ran and with which settings: `version`, `build` (the commit the image was built from), `python`, `mcp_sdk`, `trino_client`, `identity_mode`, `auth_required`, `trusted_proxies` (how many), `extensions`, `tools` (those exposed), `limits`, `trino` (address, catalog, source, how its certificate is checked) and `config_sha256`, the SHA-256 of a canonical form of the configuration in which every secret is only `set` or `unset`. `server_stop` says why (`signal`, `stdin_closed`, `error`), `uptime_s`, `calls` and `last_seq`.
+- A call's line links to the W3C trace it belongs to, when the request carried a valid context, and never makes one up: `trace_id`, `parent_span_id` and `trace_origin`, which is `client` for the `traceparent` of the request's `_meta` (as MCP defines it), `edge` for the `traceparent` header a proxy listed in `MCP_TRUSTED_PROXIES` set, empty otherwise. Declared, never verified. `tracestate` and `baggage` are never read. No new dependency.
+- `mcp_trino_trace_context_invalid_total` counts the `traceparent` values ignored as not valid.
 - The images write the commit they are built from in the package (build argument `BUILD_COMMIT`, which the release passes); nothing at run time changes it.
 
 ### Changed

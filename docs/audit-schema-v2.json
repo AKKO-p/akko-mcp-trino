@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/audit-schema-v2.json",
   "title": "akko-mcp-trino audit line, version 2",
-  "description": "One line of the mcp.audit logger, as akko-mcp-trino 0.10.0 writes it: a tool call, a request refused before any tool ran, the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the token or a value read.",
+  "description": "One line of the mcp.audit logger, as akko-mcp-trino 0.10.0 writes it: a tool call, a request refused before any tool ran, the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the tracestate or the baggage of a trace context, the token or a value read.",
   "type": "object",
   "required": [
     "ts",
@@ -100,6 +100,22 @@
     "mcp_session": {
       "type": "string",
       "pattern": "^([0-9a-f]{16})?$"
+    },
+    "trace_id": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{32})?$"
+    },
+    "parent_span_id": {
+      "type": "string",
+      "pattern": "^([0-9a-f]{16})?$"
+    },
+    "trace_origin": {
+      "enum": [
+        "",
+        "client",
+        "edge",
+        "server"
+      ]
     },
     "token_id": {
       "type": "string"
@@ -302,6 +318,9 @@
           "protocol_version",
           "rpc_id",
           "mcp_session",
+          "trace_id",
+          "parent_span_id",
+          "trace_origin",
           "token_id",
           "sql_sha256",
           "tables",
@@ -431,6 +450,21 @@
       {
         "required": [
           "result"
+        ]
+      },
+      {
+        "required": [
+          "traceparent"
+        ]
+      },
+      {
+        "required": [
+          "tracestate"
+        ]
+      },
+      {
+        "required": [
+          "baggage"
         ]
       }
     ]
