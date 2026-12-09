@@ -128,40 +128,44 @@ still says when it was written. A later minor release may make `json` the defaul
 ### A tool call
 
 Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in `jwt`
-mode, from a client of the 2025-11-25 revision with a session (`MCP_STATELESS_HTTP=false`), put on
-several lines for reading (the server writes it on one). The fields up to `query_ids` are those
+mode, from a client of the 2025-11-25 revision without a session (the default), whose SDK put
+the `traceparent` of its span in the call's `_meta`, put on several lines for reading (the
+server writes it on one). The fields up to `query_ids` are those
 of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line):
 
 ```json
 {
-  "ts": "2026-12-09T21:01:54.069Z",
+  "ts": "2026-12-09T21:51:01.776Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "trace-pr1-stateful-2025",
+  "request_id": "trace-pr4-meta",
   "tool": "execute_query",
   "subject": "alice",
   "client_id": "mcp-host",
-  "mcp_client": "mcp/0.1.0",
-  "client_ip": "172.22.0.9",
+  "mcp_client": "",
+  "client_ip": "172.22.0.10",
   "identity_mode": "jwt",
   "trino_user": "alice",
   "ok": true,
   "error": "",
-  "duration_ms": 345,
-  "query_ids": ["20261209_210153_00007_tatyz"],
+  "duration_ms": 136,
+  "query_ids": ["20261209_215101_00020_5k9wj"],
   "protocol_version": "2025-11-25",
   "rpc_id": "2",
-  "mcp_session": "b5edad2b136ac9d3",
-  "token_id": "onrtro:3fe4b21c-5eb4-66bc-a196-69cb81e952d6",
+  "mcp_session": "",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "parent_span_id": "00f067aa0ba902b7",
+  "trace_origin": "client",
+  "token_id": "onrtro:b36d4269-d0af-f837-118a-6157e4e8ac6d",
   "sql_sha256": "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff",
   "tables": ["tpch.tiny.nation"],
   "rows": 25,
   "truncated": false,
   "metadata_served": [],
   "audit_version": 2,
-  "instance": "72d2b7581b2b",
-  "seq": 1,
+  "instance": "84b24d5dc4d6",
+  "seq": 6,
   "transport": "streamable-http"
 }
 ```
@@ -173,7 +177,7 @@ of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line)
 | `tool` | the tool called |
 | `subject` | the verified caller, from `MCP_JWT_USER_CLAIM`; empty when no token was verified (`MCP_AUTH_ENABLED=false`, stdio without `MCP_USER_TOKEN`) |
 | `client_id` | the application the token was issued to, the first of `MCP_JWT_CLIENT_CLAIMS` the token carries (`azp`, then `client_id`); verified with the token, empty without one |
-| `mcp_client` | `name/version` of the MCP client as it declared itself at initialization (`clientInfo`), cut to 64 and 32 characters, printable ASCII only. Declared, never verified: any client may write any name. Use `client_id` to know which application holds the token |
+| `mcp_client` | `name/version` of the MCP client as it declared itself at initialization (`clientInfo`), cut to 64 and 32 characters, printable ASCII only. Declared, never verified: any client may write any name. Use `client_id` to know which application holds the token. Empty for a client of the 2025-11-25 revision served without a session (`MCP_STATELESS_HTTP=true`, the default): it declares itself in the initialization, a request of its own, and no later request carries it; a client of the 2026-07-28 revision declares itself in every request |
 | `client_ip` | the address of the client: the peer's, or behind `MCP_TRUSTED_PROXIES`, the one their `X-Forwarded-For` gives (see [The client's address](#the-clients-address)); empty over stdio |
 | `identity_mode` | `TRINO_IDENTITY_MODE`: how the server reaches Trino |
 | `trino_user` | the user Trino saw for the call's queries: `TRINO_USER` in `service`, the caller in `jwt` and `impersonation`, the user Trino named in `oauth2`; empty when the call ran no query |
