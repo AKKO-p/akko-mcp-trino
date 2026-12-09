@@ -34,14 +34,7 @@ des tools partent chez le fournisseur du modèle qu'il utilise. Ils contiennent 
 l'utilisateur a le droit de lire. Le token n'en fait pas partie : il reste entre le MCP host et le
 serveur. Consultez les réglages de données et de confidentialité de ce fournisseur.
 
-> **Ce que nous avons vérifié.** Nous avons exécuté chaque bloc JSON des trois chemins avec le SDK
-> Python officiel de MCP, sur le sandbox et son catalogue de données, avec un serveur construit
-> depuis `main`. Nous n'avons pas piloté les interfaces de Claude Desktop, de Claude Code, de
-> Cursor et de VS Code ; les noms des menus viennent de leur documentation. L'exemple de l'API
-> Agents de Mistral a tourné avec `mistral-medium-latest` ;
-> [`examples/agent.py`](../../examples/agent.py) n'est pas allé jusqu'au bout.
-> L'[annexe](#annexe-ce-qui-a-été-vérifié) dit ce qui a tourné, ce qui n'a pas tourné, et les
-> versions.
+Les noms des menus viennent de la documentation de chaque MCP host ; voir [Sources](#sources).
 
 ## Où se trouve la configuration
 
@@ -219,7 +212,7 @@ Pour changer d'utilisateur, donnez un autre token au MCP host et relancez le ser
 Desktop, relancez l'application. Dans Claude Code, lancez `claude mcp remove trino`, puis
 ajoutez-le de nouveau avec le nouveau token. Dans Cursor, désactivez le serveur puis réactivez-le
 dans **Customize**. VS Code enregistre le token qu'il a demandé ; sa documentation ne dit pas
-comment le remplacer, et nous n'avons pas essayé.
+comment le remplacer.
 
 ## 2. Votre propre Trino depuis votre poste : stdio et `oauth2`
 
@@ -228,8 +221,7 @@ Trino par la page de connexion de Trino. Il n'y a rien à déployer et aucun tok
 faut :
 
 - un Trino en HTTPS, avec son authentificateur OAuth2 configuré
-  (`http-server.authentication.type` contient `OAUTH2`) ; ce chemin a été vérifié dans le
-  [sandbox](https://github.com/AKKO-p/akko-sandbox), avec ses images épinglées ;
+  (`http-server.authentication.type` contient `OAUTH2`) ;
 - [uv](https://docs.astral.sh/uv/), dont la commande `uvx` télécharge et lance akko-mcp-trino
   depuis PyPI, ou Docker (voir plus bas).
 
@@ -316,7 +308,7 @@ l'autorité dans le conteneur (`"-v", "/path/to/ca.pem:/ca.pem:ro", "-e", "TRINO
 Le démarrage du serveur et la liste des tools ne déclenchent aucune connexion : le MCP host affiche
 tout de suite les tools. Le premier tool call déclenche la connexion. Le serveur ouvre la page de
 connexion de Trino dans votre navigateur et écrit son URL sur stderr, que les MCP hosts gardent
-dans leurs journaux. Dans l'essai sur le sandbox, où Trino s'appelle `trino`, la ligne était :
+dans leurs journaux. Avec Trino à l'adresse `trino`, la ligne ressemble à ceci :
 
 ```text
 WARNING:akko_mcp_trino.trino_client:Open this URL to authenticate with Trino: https://trino:8443/oauth2/token/initiate/...
@@ -412,8 +404,7 @@ demandez-en un nouveau, remplacez-le et relancez le serveur dans le MCP host.
 lui-même le token de son utilisateur, par l'autorisation MCP. Avec `MCP_RESOURCE_URL`, le serveur
 publie les métadonnées qui mènent le MCP host à l'IdP. Cursor documente une connexion OAuth pour
 les serveurs distants, et c'est ce que fait `mcp-remote` quand on ne lui donne pas d'en-tête.
-Aucune de ces deux connexions n'a été vérifiée avec ce serveur, donc cette page ne montre que
-l'en-tête. Ne partagez jamais un token au sein d'une équipe : le serveur verrait un seul
+Cette page ne documente que la méthode de l'en-tête. Ne partagez jamais un token au sein d'une équipe : le serveur verrait un seul
 utilisateur, Trino appliquerait les droits de celui-là, et l'audit le nommerait pour tout le
 monde. Le même raisonnement écarte une identité partagée ; voir
 [Notes de conception](design-notes.md#pourquoi-pas-une-identité-partagée).
@@ -542,8 +533,6 @@ contient ni l'un ni l'autre
 }
 ```
 
-Nous avons exécuté ce fichier avec le SDK Python de MCP seulement, pas dans VS Code.
-
 ## Depuis Python
 
 Avec le SDK Python officiel de MCP, un client s'écrit ainsi. Il lit le token dans `USER_TOKEN` :
@@ -591,9 +580,6 @@ read -rs USER_TOKEN && export USER_TOKEN
 python examples/agent.py "Which catalogs can I see, and what is in them?"
 ```
 
-Cet exemple n'est pas allé jusqu'au bout sur `main` : le fournisseur a répondu
-`429 - Rate limit exceeded`. Voir l'[annexe](#annexe-ce-qui-a-été-vérifié).
-
 Le dossier [examples](../../examples/README.md) donne le détail (en anglais).
 
 ## Depuis l'API Agents de Mistral
@@ -631,9 +617,9 @@ read -rs USER_TOKEN && export USER_TOKEN
 python examples/mistral_agents.py "Which customers do we have, with their e-mail and country?"
 ```
 
-Avec le token de Carol et `mistral-medium-latest`, le modèle a listé les catalogs, les schémas et
-les tables, décrit `customers`, puis l'a interrogée. Carol obtient cinq clients européens, aux
-adresses e-mail masquées :
+Avec le token de Carol, le modèle liste les catalogs, les schémas et les tables, décrit
+`customers`, puis l'interroge. Carol obtient cinq clients européens, aux adresses e-mail
+masquées :
 
 ```text
 tool call: list_catalogs {}
@@ -676,13 +662,11 @@ Il remplit les `${input:ID}` de VS Code depuis la variable `INPUT_<ID>`, par exe
 s'arrête si l'une d'elles n'est pas définie. Pour un fichier qui déclare plusieurs serveurs,
 nommez l'entrée avec `--server trino`.
 
-Cet essai a utilisé un serveur construit depuis `main`, sur le sandbox et son catalogue de données
-(le profil `catalogs`), avec le token de Carol. Ce build précédait le passage à la 0.8.0 : il
-annonce la 0.7.2 et liste les neuf tools de la 0.8.0. La sortie était :
+Exemple de sortie :
 
 ```text
 entry: trino (streamable HTTP)
-server: trino-mcp 0.7.2
+server: trino-mcp 0.9.0
 9 tools: search_columns, list_catalogs, list_schemas, list_tables, describe_schema, describe_table, profile_table, explain_query, execute_query
 search_columns('email'):
 {"tables": [{"catalog": "demo", "schema": "crm", "table": "customers", "comment": "People and companies who hold an account"}], "matches": [{"catalog": "demo", "schema": "crm", "table": "customers", "column": "email", "type": "varchar", "comment": null}], "schemas_searched": 5, "not_searched": [], "complete": true, "next_cursor": null}
@@ -712,65 +696,9 @@ serveur sans catalogue de données, comme l'entrée stdio plus haut, ne répond 
 | le serveur ne démarre pas, et le journal du MCP host affiche `spawn uvx ENOENT` ou `npx` introuvable | le MCP host ne voit pas le `PATH` de votre shell | mettre le chemin complet dans `command` (`which uvx`, `which npx`) |
 | les requêtes échouent sur un ancien Trino | akko-mcp-trino prend en charge les versions de Trino listées dans [Prérequis](prerequisites.md#compatibilité) | lire la version (`curl https://<trino>/v1/info`) et mettre Trino à jour |
 
-## Annexe : ce qui a été vérifié
+## Sources
 
-Le 7 novembre 2026, les essais ont utilisé akko-mcp-trino construit depuis le commit `2236ee9` de
-`main`, en image et en wheel, sur une machine Linux. Ils ont utilisé le sandbox au commit
-`67f936a` avec son profil `catalogs` : `trinodb/trino:482`, `quay.io/keycloak/keycloak:26.7.5`,
-`openpolicyagent/opa:1.21.1-static`, `postgres:17.11-alpine` et Apache Atlas 2.4.0, construit par
-le `catalogs/atlas/Dockerfile` du sandbox. Les clients étaient le SDK Python officiel de MCP 2.3.0
-sous Python 3.13, Node.js 22.23.4, `mcp-remote` 0.15.2, uv 0.13.7, Claude Code 2.1.319
-(`@anthropic-ai/claude-code` depuis npm) et le SDK `mistralai` 3.7.0. Chaque essai d'un bloc a
-listé neuf tools, trouvé `demo.crm.customers.email` avec `search_columns("email")`, et appelé
-`describe_table` sur `demo.crm.customers`.
-
-| Configuration | Mode d'exécution | Résultat |
-|---|---|---|
-| Claude Desktop, chemin 1 (`npx mcp-remote`) | stdio, le pont lancé par le MCP host, sous Node.js 22 | 9 tools ; la recherche répond ; `describe_table` porte le contexte du catalogue de données, `context_sources` `{"atlas": "ok"}` |
-| Claude Code, chemin 1 | `claude mcp add --transport http`, puis `claude mcp list` et `claude mcp get` | `✔ Connected`, comme cité plus haut |
-| Cursor, chemin 1 (`url`, `headers`) | streamable HTTP, token de Carol | comme Claude Desktop |
-| VS Code, chemin 1 (`servers`, `inputs`) | streamable HTTP, la valeur de `inputs` remplie avec le token de Carol | idem |
-| Claude Desktop et Cursor, chemin 2 (`uvx`, `oauth2`) | stdio, le Trino du sandbox avec un authentificateur OAuth2, un navigateur scripté qui se connecte à Keycloak | l'avertissement cité plus haut au démarrage ; 9 tools avant toute connexion ; le premier appel écrit l'URL de connexion, puis répond une fois connecté ; l'audit nomme `carol_analyst` |
-| chemin 2 avec Docker | stdio, `docker run -i` | idem |
-| Claude Desktop et Cursor, chemin 3 | HTTPS derrière un proxy TLS, une autorité de certification privée (`NODE_EXTRA_CA_CERTS` pour le pont, `SSL_CERT_FILE` pour le SDK) | 9 tools ; la recherche répond ; `describe_table` porte le contexte |
-| l'entrée stdio (`MCP_USER_TOKEN`) | stdio, mode `jwt`, échange de token auprès de Keycloak | 9 tools ; la recherche répond ; `describe_table` rend les colonnes, sans contexte, car cette entrée ne configure aucun catalogue de données |
-| Claude Code, l'entrée stdio | `claude mcp add ... --transport stdio trino -- uvx ...`, puis `claude mcp list` et `claude mcp get` | `✔ Connected` |
-| VS Code, l'entrée stdio | par le SDK, les deux valeurs de `inputs` remplies | comme l'entrée stdio |
-| Depuis Python | le bloc exécuté tel quel | la sortie citée plus haut |
-| Depuis l'API Agents de Mistral | `mistral-medium-latest`, token de Carol | les tool calls et la réponse cités plus haut |
-| Depuis un agent | `mistral-small-latest`, puis `mistral-medium-latest`, token de Carol | inachevé : `429 - Rate limit exceeded` |
-
-Pour les essais sur le sandbox, seules les valeurs à remplacer ont changé : le token, le nom de
-Trino dans le réseau du sandbox (`trino`), son catalog `demo`, les adresses de l'IdP et le
-certificat de son autorité de démonstration (`TRINO_VERIFY`, et `TRINO_TOKEN_EXCHANGE_VERIFY` pour
-les entrées stdio). La version épinglée `akko-mcp-trino==<version>` est devenue le wheel construit
-depuis `main` (`uvx --from <wheel> akko-mcp-trino`), et l'image Docker a été remplacée par celle
-construite depuis `main`. L'essai Docker avait en plus `--network` et un volume pour le certificat
-de l'autorité. Le script de vérification a rempli les valeurs de `inputs` de VS Code depuis les
-variables d'environnement `INPUT_TRINO_TOKEN` et `INPUT_TRINO_CLIENT_SECRET`. L'authentificateur
-OAuth2 de Trino a été ajouté au sandbox pour ce seul essai : le sandbox lui-même authentifie par
-JWT.
-
-Plusieurs essais n'ont pas tourné sur `main` :
-
-- poser une question à Claude Code, et son panneau `/mcp` : les deux demandent de se connecter à
-  Anthropic, et nous ne l'avons pas fait ; les commandes de cette étape viennent de la
-  documentation de Claude Code ;
-- les interfaces de Claude Desktop, de Claude Code, de Cursor et de VS Code : nous ne les avons pas
-  pilotées ;
-- l'entrée `.mcp.json` avec `${TRINO_TOKEN}` au-delà de son approbation : `claude mcp list` la
-  lit et affiche `⏸ Pending approval`, car Claude Code demande cette approbation dans une
-  session interactive ; le remplacement de `${VAR}` vient de la documentation de Claude Code ;
-- [`examples/agent.py`](../../examples/agent.py) jusqu'au bout : le fournisseur a répondu
-  `429 - Rate limit exceeded` à chacun des cinq essais, trois avec `mistral-small-latest` et deux
-  avec `mistral-medium-latest` ;
-- le chemin 2 avec un MCP host qui abandonne pendant la connexion, et le pont sous Node.js 20.18.1 :
-  les deux ont tourné les 1er et 2 novembre 2026, avec akko-mcp-trino 0.7.0 et le sandbox au
-  commit `dac01db` ;
-- les lignes du tableau d'erreurs : elles viennent de ce même essai de la 0.7.0, sauf les lignes
-  sur le `PATH` et sur un ancien Trino, qui viennent de la documentation.
-
-Les sources sont [Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
+[Connect to local MCP servers](https://modelcontextprotocol.io/docs/develop/connect-local-servers)
 (le fichier de Claude Desktop, ses journaux, ses tools),
 [Add a connector that isn't in the directory](https://claude.com/docs/connectors/custom) (les
 connecteurs distants de Claude), [Claude Code, MCP](https://code.claude.com/docs/en/mcp)

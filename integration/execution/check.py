@@ -1,4 +1,4 @@
-"""The live proof of how a call runs, for integration/execution/run.sh.
+"""The integration test of how a call runs, for integration/execution/run.sh.
 
 Run in the server's image, on the network of three servers and two Trinos:
 
@@ -179,7 +179,7 @@ def trino_states(tag: str) -> list[tuple]:
 
 
 async def cancelled_when_the_client_leaves(mode: str) -> None:
-    tag = f"essai-{uuid.uuid4().hex[:12]}"
+    tag = f"run-{uuid.uuid4().hex[:12]}"
     sql = f"SELECT count(*) FROM tpch.sf1000.lineitem WHERE comment <> '{tag}'"
     async with Client(streamable_http_client(LIVE), mode=mode) as client:
         try:

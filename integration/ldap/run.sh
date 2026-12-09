@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live proof of the ldap scenario (compose.yaml): builds the UBI 9 image with no network
+# The integration test of the ldap scenario (compose.yaml): builds the UBI 9 image with no network
 # (or uses MCP_IMAGE), starts the directory, Keycloak, Trino and the server, runs check.py
 # inside the network, checks that the server's log holds no token and no password, and
 # removes everything unless KEEP=1. Needs Docker with Compose, and the package index once,

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live proof of the identity modes and of the catalogue context: builds the image from
+# The integration test of the identity modes and of the catalogue context: builds the image from
 # this repository (or uses MCP_IMAGE), starts a disposable Keycloak and Trino with the servers,
 # runs check.py inside the network, checks the logs hold no token, prints the
 # start time and the memory, and removes everything unless KEEP=1.

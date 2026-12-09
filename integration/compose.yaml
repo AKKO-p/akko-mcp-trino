@@ -1,4 +1,4 @@
-# The live proof of the identity modes and of the catalogue context under Trino's rights,
+# The integration test of the identity modes and of the catalogue context under Trino's rights,
 # against a disposable Keycloak and Trino.
 # Nothing is published on the host: every check runs inside the compose network.
 #

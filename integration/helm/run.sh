@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live proof of the Helm chart on a Kubernetes cluster (the current kubectl context):
+# The integration test of the Helm chart on a Kubernetes cluster (the current kubectl context):
 # the render refusals (refusals.sh), then, in a new namespace, two passes. First service
 # mode against a disposable Trino and a static JWKS: the chart with the door and the
 # NetworkPolicy on, helm test, --check in the pod, an MCP client through the Service, a

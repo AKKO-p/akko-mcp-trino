@@ -650,9 +650,9 @@ def test_audit_records_an_exception_raised_by_a_tool_then_reraises():
 
 
 def test_results_with_dates_decimals_and_bytes_are_serialisable():
-    """Found by a live adversarial proof: a table with a DATE column
-    made every tool fail with 'Object of type date is not JSON serializable'.
-    Trino returns dates, timestamps, decimals and varbinary as Python objects."""
+    """A table with a DATE column must not make every tool fail with
+    'Object of type date is not JSON serializable'. Trino returns dates, timestamps,
+    decimals and varbinary as Python objects."""
     import datetime as dt
     import decimal
 

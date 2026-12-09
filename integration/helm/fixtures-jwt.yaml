@@ -1,4 +1,4 @@
-# Disposable fixtures for the chart's live proof in jwt mode: the repository's integration
+# Disposable fixtures for the chart's integration test in jwt mode: the repository's integration
 # Keycloak (realm with token exchange, users alice and bob) and Trino over https with JWT
 # authentication (integration/trino, 768 MiB heap). Certificates and secrets are generated
 # by run.sh or openshift.sh; both are removed at the end. No fixed UID: they run under
