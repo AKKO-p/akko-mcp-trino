@@ -53,6 +53,12 @@ RUN --mount=type=bind,from=build,source=/src/kerberos,target=/tmp/kerberos \
  && pip install --no-cache-dir --no-index --find-links /tmp/kerberos "akko-mcp-trino-atlas[kerberos]" \
  && pip check \
  && rm -r /tmp/*.whl /tmp/requirements
+# The commit the image is built from (the release passes it), written in the package: the
+# server's server_start audit line says it (`build`), and nothing at run time can change it.
+ARG BUILD_COMMIT=""
+RUN if [ -n "$BUILD_COMMIT" ]; then \
+      python -c "import os, akko_mcp_trino.lifecycle as l; l.BUILD_FILE.write_text(os.environ['BUILD_COMMIT'])"; \
+    fi
 USER mcp
 EXPOSE 3000 3001
 HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request,os;urllib.request.urlopen(f'http://127.0.0.1:{os.environ.get(\"MCP_HEALTH_PORT\",\"3001\")}/health')"

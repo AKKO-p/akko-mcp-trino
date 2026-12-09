@@ -216,6 +216,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The commit, for the server_start audit line (`build`).
+          build-args: BUILD_COMMIT=${{ needs.ref.outputs.sha }}
   image-provenance:
     # The image's signed build provenance, in a job that runs nothing from the tag.
     needs: [ref, image]
@@ -299,6 +301,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The commit, for the server_start audit line (`build`).
+          build-args: BUILD_COMMIT=${{ needs.ref.outputs.sha }}
   image-ubi9-provenance:
     # The UBI 9 image's signed build provenance, in a job that runs nothing from the tag.
     needs: [ref, image-ubi9]

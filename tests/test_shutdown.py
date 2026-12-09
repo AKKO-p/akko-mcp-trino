@@ -3,10 +3,14 @@
 Kubernetes stops a pod with SIGTERM. Over HTTP, uvicorn shuts the application down
 (its lifespan) and then lets the signal end the process; over stdio, the server
 closes the context and exits 0. A normal end and a Ctrl+C close it too, once.
+
+Every stop also leaves its ``server_stop`` audit line, after the ``server_start`` one, with
+why it stopped: ``signal`` or ``stdin_closed``.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import signal
 import socket
@@ -53,6 +57,7 @@ def _env(tmp_path, transport, **extra):
             "MCP_CONTEXT_PROVIDERS": "marker",
             "SHUTDOWN_MARKER": str(tmp_path / "closed"),
             "SHUTDOWN_READY": str(tmp_path / "ready"),
+            "MCP_LOG_FORMAT": "json",
             **extra,
         }
     )
@@ -118,6 +123,20 @@ def _stop(proc, sig):
     return proc.returncode, err.decode()
 
 
+def _lifecycle(err: str) -> list[dict]:
+    """The server_start and server_stop lines of a stderr, in order."""
+    lines = [json.loads(text) for text in err.splitlines() if text.startswith("{")]
+    return [line for line in lines if line.get("event") in ("server_start", "server_stop")]
+
+
+def _stopped(err: str, reason: str, transport: str) -> None:
+    start, stop = _lifecycle(err)
+    assert (start["event"], start["seq"], stop["event"]) == ("server_start", 0, "server_stop")
+    assert (stop["reason"], stop["calls"], stop["last_seq"], stop["seq"]) == (reason, 0, 0, 1)
+    assert start["instance"] == stop["instance"] and start["transport"] == transport
+    assert len(start["config_sha256"]) == 64 and start["identity_mode"] == "service"
+
+
 _HTTP = pytest.mark.parametrize("transport", ["streamable-http", "sse"])
 
 
@@ -126,6 +145,7 @@ def test_sigterm_closes_the_context_over_http(tmp_path, transport):
     code, err = _stop(_http_server(tmp_path, transport), signal.SIGTERM)
     assert _closings(tmp_path) == 1, err
     assert code == -signal.SIGTERM, "uvicorn lets the signal end the process after shutdown"
+    _stopped(err, "signal", transport)
 
 
 @_HTTP
@@ -133,12 +153,14 @@ def test_ctrl_c_closes_the_context_over_http_once(tmp_path, transport):
     code, err = _stop(_http_server(tmp_path, transport), signal.SIGINT)
     assert _closings(tmp_path) == 1, err
     assert code == 0, err
+    _stopped(err, "signal", transport)
 
 
 def test_sigterm_closes_the_context_over_stdio_and_exits_0(tmp_path):
     code, err = _stop(_stdio_server(tmp_path), signal.SIGTERM)
     assert _closings(tmp_path) == 1, err
     assert code == 0, err
+    _stopped(err, "signal", "stdio")
 
 
 def test_the_end_of_stdin_closes_the_context_over_stdio(tmp_path):
@@ -146,6 +168,7 @@ def test_the_end_of_stdin_closes_the_context_over_stdio(tmp_path):
     _, err = proc.communicate(input=b"", timeout=30)
     assert _closings(tmp_path) == 1, err.decode()
     assert proc.returncode == 0, err.decode()
+    _stopped(err.decode(), "stdin_closed", "stdio")
 
 
 def test_sigterm_during_the_close_over_stdio_starts_no_second_close(tmp_path):
@@ -161,9 +184,33 @@ def test_sigterm_during_the_close_over_stdio_starts_no_second_close(tmp_path):
     err = proc.stderr.read().decode()
     assert (_closings(tmp_path, "closing"), _closings(tmp_path)) == (1, 1), err
     assert code == 0, err
+    _stopped(err, "stdin_closed", "stdio")
 
 
 def test_sigterm_without_a_provider_over_stdio_ends_the_process_as_in_0_7_2(tmp_path):
+    """The signal still ends the process, once the server_stop line is written."""
     code, err = _stop(_stdio_server(tmp_path, MCP_CONTEXT_PROVIDERS=""), signal.SIGTERM)
     assert _closings(tmp_path, "closing") == 0, err
     assert code == -signal.SIGTERM, err
+    _stopped(err, "signal", "stdio")
+
+
+def test_a_server_that_cannot_start_writes_its_stop_as_an_error(tmp_path):
+    """A start that fails once the server_start line is written (a port in use) ends with a
+    server_stop line saying error."""
+    port = _free_port()
+    with socket.socket() as held:
+        held.bind(("0.0.0.0", port))
+        held.listen()
+        env = _env(
+            tmp_path, "streamable-http", MCP_PORT=str(port), MCP_HEALTH_PORT=str(_free_port())
+        )
+        proc = subprocess.run(
+            [sys.executable, _SERVER], env=env, capture_output=True, timeout=60, text=True
+        )
+    start, stop = _lifecycle(proc.stderr)
+    assert (start["event"], stop["event"], stop["reason"]) == (
+        "server_start",
+        "server_stop",
+        "error",
+    ), proc.stderr

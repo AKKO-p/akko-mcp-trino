@@ -16,7 +16,7 @@ import pytest
 
 from akko_mcp_trino import tools as tools_module
 from akko_mcp_trino import trino_client
-from akko_mcp_trino.audit import CORE_FIELDS, InMemoryAudit
+from akko_mcp_trino.audit import CORE_FIELDS, LIFECYCLE_FIELDS, InMemoryAudit
 from akko_mcp_trino.context import (
     CLASSIFICATION,
     GLOSSARY,
@@ -457,7 +457,7 @@ def test_execute_query_records_who_called_which_tool_with_which_outcome():
     stamped = {"audit_version", "instance", "seq", "transport", "line_cut"}
     cuts = {"query_ids_cut", "tables_cut", "metadata_served_cut", "truncated_reason"}
     refusal = {"reason", "status", "extra_dropped"}
-    assert set(e.as_dict()) == CORE_FIELDS - stamped - cuts - refusal
+    assert set(e.as_dict()) == CORE_FIELDS - stamped - cuts - refusal - LIFECYCLE_FIELDS
 
 
 def test_every_tool_is_audited():

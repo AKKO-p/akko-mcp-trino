@@ -42,7 +42,12 @@ def audit_lines() -> dict[str, list[dict]]:
 
 
 def by_request(lines: dict[str, list[dict]], request_id: str) -> list[dict]:
-    return [line for each in lines.values() for line in each if line["request_id"] == request_id]
+    return [
+        line for each in lines.values() for line in each if line.get("request_id") == request_id
+    ]
+
+
+LIFECYCLE = ("server_start", "server_stop")
 
 
 def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
@@ -52,7 +57,7 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
         errors = [e.message for line in each for e in validator.iter_errors(line)]
         check(f"{server}: every line matches docs/audit-schema-v2.json", not errors, errors)
         instances = {line["instance"] for line in each}
-        seqs = [line["seq"] for line in each]
+        seqs = [line["seq"] for line in each if line["event"] not in LIFECYCLE]
         check(
             f"{server}: one instance, seq 1..{len(seqs)} without a gap, in the order written",
             len(instances) == 1 and seqs == list(range(1, len(seqs) + 1)),
@@ -150,6 +155,53 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
     )
 
 
+def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
+    """Every server's log opens with server_start (seq 0) and ends with server_stop, which
+    counts what came between; a limit changed changes config_sha256, a secret never shows."""
+    build = os.environ.get("TRACE_BUILD", "")
+    secrets = [os.environ.get(name, "") for name in ("INTEGRATION_PASSWORD",)]
+    starts = {}
+    for server, each in lines.items():
+        start, stop = each[0], each[-1]
+        between = each[1:-1]
+        expected_reason = "stdin_closed" if server == "stdio" else "signal"
+        check(
+            f"{server}: server_start first, seq 0, build {build[:12] or '(none)'}",
+            (start["event"], start["seq"], start["build"]) == ("server_start", 0, build)
+            and len(start["config_sha256"]) == 64,
+            start,
+        )
+        check(
+            f"{server}: server_stop last, {expected_reason}, counts the calls and the last seq",
+            stop["event"] == "server_stop"
+            and stop["reason"] == expected_reason
+            and stop["calls"] == sum(line["event"] == "tool_call" for line in between)
+            and stop["last_seq"] == (between[-1]["seq"] if between else 0)
+            and stop["seq"] == stop["last_seq"] + 1
+            and stop["instance"] == start["instance"],
+            stop,
+        )
+        check(
+            f"{server}: no secret of the run in its start line",
+            not any(value and value in json.dumps(start) for value in secrets),
+        )
+        starts[server] = start
+    if "jwt" in starts and "jwt-restart" in starts:
+        first, second = starts["jwt"], starts["jwt-restart"]
+        check(
+            "jwt restarted with MCP_MAX_ROWS=7: another instance, another config_sha256",
+            first["instance"] != second["instance"]
+            and (first["limits"]["max_rows"], second["limits"]["max_rows"]) == (100, 7)
+            and first["config_sha256"] != second["config_sha256"],
+            (first, second),
+        )
+    if "jwt" in starts and "stateful" in starts:
+        check(
+            "jwt and stateful differ by one setting: their config_sha256 differ",
+            starts["jwt"]["config_sha256"] != starts["stateful"]["config_sha256"],
+        )
+
+
 def main() -> int:
     lines = audit_lines()
     sent = json.load(open(f"{OUT}/sent.json"))
@@ -158,6 +210,8 @@ def main() -> int:
     steps = os.environ.get("TRACE_STEPS", "all")
     if steps == "all" or "line-v2" in steps:
         verify_line_v2(lines, sent)
+    if steps == "all" or "lifecycle" in steps:
+        verify_lifecycle(lines)
     if "perf" in steps:
         print(f"  perf: {json.dumps(sent['perf'])}")
     failed = 0

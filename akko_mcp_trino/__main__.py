@@ -42,6 +42,7 @@ from .context.loading import close_providers, load_providers
 from .execution import CallGate
 from .extensions import Extension, extension_names, load_extensions
 from .health import build_health_app
+from .lifecycle import STOP_ERROR, STOP_SIGNAL, start_fields, stop_reason
 from .logs import configure_logging
 from .metrics import Metrics
 from .otel import DROPPED_NOTICE
@@ -282,6 +283,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
 
     # One gate for every tool call: its cancel_all is what a stop over HTTP calls.
     gate = CallGate.from_config(config, metrics)
+    exposed: list[str] = []
     mcp, client = build_server(
         config,
         gate=gate,
@@ -291,27 +293,50 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         extensions=extensions,
         context_providers=providers,
         context_started=on_context,
+        tools_exposed=exposed.extend,
     )
     # The providers are closed, then the context loop, once the server stops. Over
     # HTTP, uvicorn shuts the app down on SIGTERM, then lets the signal end the
-    # process: the close is in the app's shutdown. Over stdio with a provider, SIGTERM
-    # closes and exits 0, or lets a close under way end the process; without one, the
-    # signal ends the process as in 0.7.2.
-    if config.transport == "stdio" and started:
+    # process: the close is in the app's shutdown, and so is the server_stop line. Over
+    # stdio, SIGTERM writes the server_stop line; then, with a provider, it closes and exits
+    # 0, or lets a close under way end the process; without one, the signal ends the
+    # process as in 0.7.2, once the parse workers are closed.
+    if config.transport == "stdio":
 
         def on_term(*_: object) -> None:
+            audit.stop(STOP_SIGNAL)
             if closing:
                 return
             close_context()
-            sys.exit(0)
+            if started:
+                sys.exit(0)
+            signal.signal(signal.SIGTERM, signal.SIG_DFL)
+            os.kill(os.getpid(), signal.SIGTERM)
 
         signal.signal(signal.SIGTERM, on_term)
+
+    # Over HTTP, the app shuts down after a signal, or after a start that failed (a port in
+    # use): the drain tells which.
+    drain = Drain()
+
+    def on_shutdown() -> None:
+        audit.stop(STOP_SIGNAL if drain.signalled else STOP_ERROR)
+        close_context()
+
+    audit.start(start_fields(config, exposed))
+    ended: BaseException | None = None
     try:
         auth_provider = build_auth(config, _audiences(extensions), metrics.jwks_fetched)
         for warning in config.warnings():
             log.warning(warning)
-        _serve(config, mcp, client, auth_provider, extensions, metrics, audit, close_context, gate)
+        _serve(
+            config, mcp, client, auth_provider, extensions, metrics, audit, on_shutdown, gate, drain
+        )
+    except BaseException as exc:
+        ended = exc
+        raise
     finally:
+        audit.stop(stop_reason(config.transport, ended))
         close_context()
 
 
@@ -325,6 +350,7 @@ def _serve(  # pragma: no cover - process glue, proven by running it
     audit: LoggingAudit,
     on_shutdown: Callable[[], None],
     gate: CallGate,
+    drain: Drain,
 ) -> None:
     """Serve on the configured transport until the server stops; over HTTP, a stop cancels
     the Trino queries of the calls still running through ``gate``."""
@@ -392,7 +418,7 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         app,
         host="0.0.0.0",
         port=config.mcp_port,
-        drain=Drain(),
+        drain=drain,
         delay=config.shutdown_delay_seconds,
         timeout=config.shutdown_timeout(),
         log_config=log_config,

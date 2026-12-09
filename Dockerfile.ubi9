@@ -73,6 +73,12 @@ RUN --mount=type=bind,source=wheelhouse,target=/wheelhouse \
  && pip check \
  && find /opt/app-root -path /opt/app-root/src -prune -o -exec chown -h 0:0 {} + \
  && find /opt/app-root -path /opt/app-root/src -prune -o ! -type l -exec chmod go-w {} +
+# The commit the image is built from (the release passes it), written in the package: the
+# server's server_start audit line says it (`build`), and nothing at run time can change it.
+ARG BUILD_COMMIT=""
+RUN if [ -n "$BUILD_COMMIT" ]; then \
+      python -c "import os, akko_mcp_trino.lifecycle as l; l.BUILD_FILE.write_text(os.environ['BUILD_COMMIT'])"; \
+    fi
 # The image's user, numeric so that runAsNonRoot can check it. OpenShift runs an arbitrary UID in
 # group 0 instead: HOME (/opt/app-root/src) is writable by that group, and the server writes only
 # to /tmp, which the chart mounts (an emptyDir), so the root file system can be read-only. The
