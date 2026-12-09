@@ -12,11 +12,13 @@ All notable changes to this project are documented here. The format follows
 - A serialized audit line never exceeds 15 000 bytes, under the 16 KiB at which container runtimes split a log line: past it, the names of `metadata_served`, then `tables`, then `query_ids` are dropped from the end, counted in their `_cut` field, and `line_cut` is `true`. A value is never cut in two.
 - `docs/audit-schema-v2.json`: the JSON schema of an audit line, which the tests check against the lines the server writes.
 - `integration/trace/`: the live proof of the traceability of the audit line, on top of the integration suite (four identity setups, stdio and HTTP, the two revisions of MCP).
+- Every process opens its audit with a `server_start` line (`seq` 0) and closes it with a `server_stop` line. `server_start` says what ran and with which settings: `version`, `build` (the commit the image was built from), `python`, `mcp_sdk`, `trino_client`, `identity_mode`, `auth_required`, `trusted_proxies` (how many), `extensions`, `tools` (those exposed), `limits`, `trino` (address, catalog, source, how its certificate is checked) and `config_sha256`, the SHA-256 of a canonical form of the configuration in which every secret is only `set` or `unset`. `server_stop` says why (`signal`, `stdin_closed`, `error`), `uptime_s`, `calls` and `last_seq`.
+- The images write the commit they are built from in the package (build argument `BUILD_COMMIT`, which the release passes); nothing at run time changes it.
 
 ### Changed
 - `fingerprint-audit` is an alias: the core writes its fields. Named in `MCP_EXTENSIONS`, it is still accepted, adds nothing, and `--check` says so. `FINGERPRINT_FIELDS`, `FingerprintEvent` and `FingerprintAudit` stay importable: the core's fields, the core's event and a sink that hands each event on.
 - `AuditEvent` has the fields of the fingerprint, and `AuditEvent.of_call(call, principal)` fills them from the record of a call. An extension's field named like one of them, or like `audit_version`, `instance`, `seq`, `transport` or `line_cut`, is dropped and counted in `extra_dropped`.
-- `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one.
+- `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
 
 ## [0.9.0] - 2026-11-30
 

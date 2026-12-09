@@ -14,7 +14,7 @@ services:
     environment:
       MCP_LOG_FORMAT: json
       # run.sh restarts it with another limit: another config_sha256.
-      MCP_MAX_ROWS: ${TRACE_MAX_ROWS:-100}
+      TRINO_MAX_ROWS: ${TRACE_MAX_ROWS:-100}
 
   mcp-impersonation:
     environment:

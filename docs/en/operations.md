@@ -256,6 +256,41 @@ refusal at admission are written with `status` 0 before the server stops; in `oa
 admission refused on a call is written too. Requests to the health port (`/health`, `/ready`,
 `/metrics`) are not audited.
 
+### The server's start and stop
+
+Every process opens its audit with a `server_start` line, `seq` 0, as it is about to serve, and
+closes it with a `server_stop` line. Between the two come its calls and its refusals, numbered
+from 1. An auditor reads in them which version and which settings served a call (same
+`instance`), and a store tells a line lost from the end of a process: `last_seq` is the `seq` of
+the line before the stop. Real lines, the jwt server of the proof, which answered four calls and refused a
+request, stopped by SIGTERM:
+
+```json
+{"ts":"2026-12-09T21:35:03.292Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.9.0","build":"23bbc4282b30572c5e018c83d70000c8491ed164","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"810ceb081b7f032b553a54a977cdb22ba323e67973ca5b6325325dde255220ae","audit_version":2,"instance":"c8a4d9a8fabf","seq":0,"transport":"streamable-http"}
+{"ts":"2026-12-09T21:35:22.248Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":18.956,"calls":4,"last_seq":5,"audit_version":2,"instance":"c8a4d9a8fabf","seq":6,"transport":"streamable-http"}
+```
+
+Started again with `TRINO_MAX_ROWS=7`, the next process wrote `instance` `bcba4afd9481`,
+`limits.max_rows` 7 and another `config_sha256` (`014d8bb30aaa52df...`).
+
+| Field | Meaning |
+|---|---|
+| `version`, `build` | the package's version, and the commit the image was built from; `build` is empty outside an image, or when the build did not pass `BUILD_COMMIT` |
+| `python`, `mcp_sdk`, `trino_client` | the versions of Python, of the MCP SDK and of the Trino client |
+| `identity_mode`, `auth_required`, `trusted_proxies` | the identity mode, whether a token is required, how many networks `MCP_TRUSTED_PROXIES` lists |
+| `extensions`, `tools` | the extensions loaded, the tools exposed (a plugin's included) |
+| `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, the two rates per minute |
+| `trino` | `address`, `catalog`, `source`, and `tls_verify`: `system`, `ca` (a bundle the configuration names, never its path) or `off` |
+| `config_sha256` | the SHA-256 of a canonical form of every setting of the core, sorted by name, in which every secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, the token exchange's client secret, `MCP_CONTEXT_CANARY`) is only `set` or `unset`: changing a secret leaves it, changing a limit changes it. The settings an extension or a context provider reads on its own are not in it |
+| `reason` | why the server stopped: `signal` (SIGTERM, Ctrl+C), `stdin_closed` (the host closed stdio), `error` (a start that failed, such as a port in use, or an exception) |
+| `uptime_s`, `calls`, `last_seq` | seconds since the start, tool calls answered, `seq` of the line before the stop |
+
+A process killed outright (SIGKILL, out of memory) writes no `server_stop`: a `server_start`
+without one is a process that did not end by itself. The digest of the image is not known in the
+container; read it from the platform (`status.containerStatuses[].imageID` on Kubernetes). An
+image built from this repository's Dockerfiles says its commit only when the build passes it:
+`--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`; the published images do.
+
 ### The client's address
 
 Without `MCP_TRUSTED_PROXIES`, `client_ip` is the address of the peer of the TCP connection,

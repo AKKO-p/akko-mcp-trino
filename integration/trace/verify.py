@@ -189,7 +189,7 @@ def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
     if "jwt" in starts and "jwt-restart" in starts:
         first, second = starts["jwt"], starts["jwt-restart"]
         check(
-            "jwt restarted with MCP_MAX_ROWS=7: another instance, another config_sha256",
+            "jwt restarted with TRINO_MAX_ROWS=7: another instance, another config_sha256",
             first["instance"] != second["instance"]
             and (first["limits"]["max_rows"], second["limits"]["max_rows"]) == (100, 7)
             and first["config_sha256"] != second["config_sha256"],
