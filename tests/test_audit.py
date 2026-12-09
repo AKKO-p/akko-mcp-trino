@@ -59,6 +59,15 @@ def test_event_is_frozen_and_serialisable():
         "error": "",
         "duration_ms": 0,
         "query_ids": [],
+        "protocol_version": "",
+        "rpc_id": "",
+        "mcp_session": "",
+        "token_id": "",
+        "sql_sha256": "",
+        "tables": [],
+        "rows": None,
+        "truncated": False,
+        "metadata_served": [],
     }
     with pytest.raises(AttributeError):
         e.ok = False  # type: ignore[misc]
@@ -240,7 +249,7 @@ def test_an_extensions_fields_follow_the_cores_on_the_line():
     """An extension adds its fields to the line (``extra``); the call and the principal
     it reads them from are never written as such."""
     a = LoggingAudit(logging.getLogger("audit-full"))
-    e = _event(duration_ms=12, extra={"rows": 3}, call=ToolCall(tool="t"), principal=object())
+    e = _event(duration_ms=12, extra={"agent": 3}, call=ToolCall(tool="t"), principal=object())
     records = []
 
     class _H(logging.Handler):
@@ -252,7 +261,7 @@ def test_an_extensions_fields_follow_the_cores_on_the_line():
     log.setLevel(logging.INFO)
     a.record(e)
     doc = json.loads(records[-1])
-    assert doc["duration_ms"] == 12 and doc["rows"] == 3
+    assert doc["duration_ms"] == 12 and doc["agent"] == 3
     assert "call" not in doc and "principal" not in doc and "extra" not in doc
 
 
@@ -310,7 +319,10 @@ LINE_0_8_7 = (
 )
 
 
-def test_the_core_line_is_the_same_byte_for_byte_when_names_are_cut(caplog):
+def test_the_fields_of_0_8_7_open_the_line_byte_for_byte_and_a_cut_is_said(caplog):
+    """A reader of 0.8.7 reads the same fields, in the same order, with the same bytes; the
+    fields of 0.10.0 come after them, and since the line carries the tables, it says how many
+    it left."""
     call, token = bind_call("describe_schema", max_names=1)
     try:
         note(tables=["demo.sales.a", "demo.sales.b"], rows=2)
@@ -326,12 +338,15 @@ def test_the_core_line_is_the_same_byte_for_byte_when_names_are_cut(caplog):
                 duration_ms=84,
                 call=call,
                 ts="2026-11-28T09:15:02.481Z",
+                **AuditEvent.of_call(call, None),
             )
         )
-    assert [r.getMessage() for r in caplog.records] == [LINE_0_8_7]
-    line = json.loads(LINE_0_8_7)
+    [message] = [r.getMessage() for r in caplog.records]
+    assert message.startswith(LINE_0_8_7[:-1] + ",")
+    line = json.loads(message)
     assert json.loads(LINE_0_8_DEV).items() <= line.items(), "a reader of 0.8 reads the same"
-    assert call.tables_cut == 1, "the record was cut, the line does not say it"
+    assert json.loads(LINE_0_8_7).items() <= line.items(), "a reader of 0.8.7 reads the same"
+    assert (line["tables"], line["tables_cut"], line["rows"]) == (["demo.sales.a"], 1, 2)
 
 
 def test_the_new_fields_of_the_record_come_after_those_of_0_7():

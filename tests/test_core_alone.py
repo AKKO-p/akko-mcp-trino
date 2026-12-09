@@ -196,6 +196,16 @@ def test_the_core_audit_line_has_its_fields_and_trino_gets_only_its_two_tags():
         "identity_mode",
         "trino_user",
         "query_ids",
+        # Since 0.10.0: the request as the client declared it, and what the call did.
+        "protocol_version",
+        "rpc_id",
+        "mcp_session",
+        "token_id",
+        "sql_sha256",
+        "tables",
+        "rows",
+        "truncated",
+        "metadata_served",
     }
     # Only the trino-tags module, loaded when MCP_EXTENSIONS names it, makes the tags of a call.
     makers = {

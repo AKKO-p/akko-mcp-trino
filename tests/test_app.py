@@ -458,7 +458,10 @@ def test_cli_check_reports_effective_config_without_secrets(monkeypatch, capsys)
     assert "extensions: none" in out and "WARNING" not in out
     assert "token signatures: RS256; user from: sub" in out
     assert "client from: azp,client_id; scopes from: scope" in out
-    assert "audit: up to 200 names a list, the rest counted" in out
+    assert (
+        "audit: line version 2, numbered (instance, seq), at most 15000 bytes; up to 200 names "
+        "a list, the rest counted" in out
+    )
 
 
 def test_cli_check_says_the_token_algorithms_and_the_user_claim(monkeypatch, capsys):

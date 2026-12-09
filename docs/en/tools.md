@@ -354,8 +354,7 @@ The `sample` of `describe_table` is bounded the same way (cells, size, `cut_colu
 and `"truncated_reason": "bytes"`.
 
 The audit line of the call notes the rows returned and `truncated`, for the sample and the plan too, and the reason, `rows` or
-`bytes`, in `truncated_reason` with the module `fingerprint-audit`; never the data or the
-statement.
+`bytes`, in `truncated_reason`; never the data or the statement.
 
 The comments Trino holds on tables and columns, served by `describe_table`, `describe_schema`
 and `search_columns`, are text the owners of the data wrote. They are cleaned of control, format

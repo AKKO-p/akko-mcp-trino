@@ -19,6 +19,9 @@ its protected resource metadata (RFC 9728) and points to it in the challenge of
 a 401, as the MCP authorization specification asks. An extension's documents
 and challenges take precedence over the core's.
 
+The digest of the MCP session a request names (``Mcp-Session-Id``, or the ``session_id`` of
+an SSE message) is bound for the audit line of its tool call, never the id itself.
+
 Every request gets a request id — honoured from `X-Request-Id` when the edge
 sent a plain token (letters, digits, `.`, `_`, `:`, `-`, at most 128), generated
 otherwise — echoed on the response and exposed to the tools for the audit.
@@ -49,7 +52,7 @@ import logging
 import re
 import uuid
 from typing import Any, Mapping, Sequence
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from starlette.responses import JSONResponse
 
@@ -59,8 +62,10 @@ from .audit import (
     current_client_ip,
     current_request_id,
     reset_current_client_ip,
+    reset_current_mcp_session,
     reset_current_request_id,
     set_current_client_ip,
+    set_current_mcp_session,
     set_current_request_id,
 )
 from .auth import INVALID_TOKEN, Principal, TokenVerdict, extract_bearer_token
@@ -176,6 +181,16 @@ def _transport_reason(status: int, scope: Mapping[str, Any], headers: Mapping[st
     return TRANSPORT_REFUSALS.get(status, TRANSPORT_REFUSED)
 
 
+def session_id_of(scope: Mapping[str, Any], headers: Mapping[str, str]) -> str:
+    """The MCP session a request names: ``Mcp-Session-Id`` over streamable HTTP, the
+    ``session_id`` of the query string over SSE; empty when it names none."""
+    sent = headers.get("mcp-session-id", "")
+    if sent:
+        return sent
+    query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
+    return query.get("session_id", [""])[0]
+
+
 def _request_id(sent: str | None) -> str:
     """The edge's id when it is a plain token, a fresh one otherwise."""
     return sent if sent and _REQUEST_ID_RE.match(sent) else uuid.uuid4().hex
@@ -230,9 +245,11 @@ class AuthIdentityMiddleware:
         send = _echoing(send, request_id)
         rid_token = set_current_request_id(request_id)
         ip_token = set_current_client_ip(client_address(scope, self._proxies))
+        session_token = set_current_mcp_session(session_id_of(scope, headers))
         try:
             await self._handle(scope, receive, send, headers)
         finally:
+            reset_current_mcp_session(session_token)
             reset_current_client_ip(ip_token)
             reset_current_request_id(rid_token)
 

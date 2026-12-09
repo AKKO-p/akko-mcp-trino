@@ -273,7 +273,7 @@ The chart names the modules in `server.extensions`. Their own settings go in `ex
 
 ```yaml
 server:
-  extensions: [token-policy, fingerprint-audit]
+  extensions: [token-policy, trino-tags]
 extraEnv:
   - name: MCP_ALLOWED_CLIENTS
     value: mcp-host

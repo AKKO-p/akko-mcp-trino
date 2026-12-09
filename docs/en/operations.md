@@ -127,34 +127,42 @@ still says when it was written. A later minor release may make `json` the defaul
 
 ### A tool call
 
-Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in
-`service` mode behind a token check, with `fingerprint-audit` and `trino-tags`, put on several
-lines for reading (the server writes it on one); the fields after `query_ids` are the module's:
+Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in `jwt`
+mode, from a client of the 2025-11-25 revision with a session (`MCP_STATELESS_HTTP=false`), put on
+several lines for reading (the server writes it on one). The fields up to `query_ids` are those
+of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line):
 
 ```json
 {
-  "ts": "2026-11-28T16:15:18.261Z",
+  "ts": "2026-12-09T21:01:54.069Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "preuve-087-appel",
+  "request_id": "trace-pr1-stateful-2025",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "agent-essai",
+  "client_id": "mcp-host",
   "mcp_client": "mcp/0.1.0",
-  "client_ip": "198.51.100.7",
-  "identity_mode": "service",
-  "trino_user": "A12345",
+  "client_ip": "172.22.0.9",
+  "identity_mode": "jwt",
+  "trino_user": "alice",
   "ok": true,
   "error": "",
-  "duration_ms": 1278,
-  "query_ids": ["20261128_161517_00302_qyb4k"],
-  "token_id": "jti-essai-1",
-  "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
+  "duration_ms": 345,
+  "query_ids": ["20261209_210153_00007_tatyz"],
+  "protocol_version": "2025-11-25",
+  "rpc_id": "2",
+  "mcp_session": "b5edad2b136ac9d3",
+  "token_id": "onrtro:3fe4b21c-5eb4-66bc-a196-69cb81e952d6",
+  "sql_sha256": "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff",
   "tables": ["tpch.tiny.nation"],
-  "rows": 3,
+  "rows": 25,
   "truncated": false,
-  "metadata_served": []
+  "metadata_served": [],
+  "audit_version": 2,
+  "instance": "72d2b7581b2b",
+  "seq": 1,
+  "transport": "streamable-http"
 }
 ```
 
@@ -172,25 +180,38 @@ lines for reading (the server writes it on one); the fields after `query_ids` ar
 | `ok`, `error` | the outcome; `error` is a code, never a message, because a message from Trino may quote a value read from a row (`Cannot cast '<value>' to INT`): Trino's error type and name for a Trino error (`USER_ERROR:INVALID_CAST_ARGUMENT`), the class of any other exception (`TimeoutError`, `CallTimeout` past the call's budget), the code a tool names for its own refusal (`read_only`, `invalid_argument`, `sql_too_long`, `sql_too_nested`, `parse_deadline`, `parse_no_worker`, `parse_busy`, `parse_failed`, `result_columns_too_long`) or a plugin with `note(error=...)`, else `tool_error`. The agent reads the whole message |
 | `duration_ms` | how long the call took |
 | `query_ids` | the ids Trino gave the call's queries, in order, a failed query's included: the key of Trino's query history (`system.runtime.queries`, `/v1/query`, the event listeners). Up to `MCP_AUDIT_MAX_NAMES`; past them, `query_ids_cut` says how many more there were |
+| `protocol_version` | the MCP revision of the request, as the client declared it (`2025-11-25`, `2026-07-28`), 16 characters at most |
+| `rpc_id` | the JSON-RPC id of the `tools/call` request, as the client sent it, printable ASCII, 64 characters at most: the key of the call in the client's own log, if it keeps one. Declared, never verified |
+| `mcp_session` | the first 16 hexadecimal digits of the SHA-256 of the MCP session id (`Mcp-Session-Id`, or the `session_id` of an SSE message), never the id itself, which joins a request to a session; empty over stdio and over streamable HTTP without a session (`MCP_STATELESS_HTTP=true`, the 2026-07-28 revision) |
+| `token_id` | the token's `jti`, never the token; empty without a verified token |
+| `sql_sha256` | the SHA-256 of the statement sent to Trino for the caller. A tool that sends several keeps the last one it noted, the one that answered the agent (the aggregate of `profile_table`, the sample of `describe_table`). Trino keeps the text, and so does a policy engine that records it: the same digest joins them |
+| `tables` | the tables named in the statement, as the server parsed it, not resolved through views: a view is named, not the tables behind it. For the tables Trino really read, columns included, read Trino's event listener (`inputs_json`). `tables_cut`, right after the list, when it was cut |
+| `rows`, `truncated`, `truncated_reason` | the rows or items returned; whether the answer was cut, and why (`rows` or `bytes`, only when it was) |
+| `metadata_served` | the tables whose description a catalogue provider served to the caller; `metadata_served_cut` when cut |
+| `audit_version` | `2` since 0.10.0 (0.9.0 wrote version 1 without saying it) |
+| `instance`, `seq` | 12 hexadecimal digits drawn when the process starts, and the rank of the line in that process, from 1, every audit line counted, refusals included. A gap in `seq` within one `instance` is a line lost between the server and the store |
+| `transport` | `stdio`, `streamable-http` or `sse` |
+| `line_cut` | only on a line cut to its bound, see below |
 
-The line has no field that could hold the bearer or the SQL text. What a call did (the SHA-256 of
-its SQL, the tables, the rows, whether they were cut) is kept in its record while it runs
-(`akko_mcp_trino.audit.note`); [`fingerprint-audit`](modules.md#fingerprint-audit) adds it to the
-line, after the core's fields. Each list of the record keeps `MCP_AUDIT_MAX_NAMES` names (200 by
-default) and counts the others, once each, at a constant cost: a search over a thousand catalogs
-never writes a line without a limit. A field an extension adds never takes the place of a field
-of the core: it is dropped and counted in `extra_dropped`.
+The line has no field that could hold the bearer, the SQL text, the arguments of the tool or a
+value read. Each list keeps `MCP_AUDIT_MAX_NAMES` names (200 by default) and counts the others,
+once each, at a constant cost: a search over a thousand catalogs never writes a line without a
+limit. A serialized line never exceeds 15 000 bytes, under the 16 KiB at which container runtimes
+split a line: past it, the names of `metadata_served`, then `tables`, then `query_ids` are
+dropped from the end and counted in their `_cut` field, and `line_cut` is `true`; a value is never
+cut in two. A field an extension adds never takes the place of a field of the core: it is
+dropped and counted in `extra_dropped`. [`docs/audit-schema-v2.json`](../audit-schema-v2.json) is the
+JSON schema of a line, checked by the tests against the lines the server writes.
 
 ### A refused request
 
 Every request refused before a tool runs writes one line, with `"event":"refused"`, and counts in
 `mcp_trino_request_refusals_total{reason}`: at the door, and for a tool call the server's limits
 refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-once-and-rate-limits)).
-Real lines, a request without a token and a token signed by another key:
+A real line, a request without a token, the fifth line of its process:
 
 ```json
-{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-sans-jeton","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
-{"ts":"2026-11-28T16:15:18.552Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-forge","reason":"bad_signature","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
+{"ts":"2026-12-09T21:01:57.412Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"trace-pr1-refused","reason":"missing_token","status":401,"client_ip":"172.22.0.9","subject":"","client_id":"","audit_version":2,"instance":"418e01530521","seq":5,"transport":"streamable-http"}
 ```
 
 | Field | Meaning |
@@ -201,6 +222,7 @@ Real lines, a request without a token and a token signed by another key:
 | `status` | the HTTP status of the answer; `0` over stdio, and for a tool call refused by the server's limits, which is answered within MCP |
 | `tool` | only for a tool call refused by the server's limits: the tool asked for |
 | `client_ip` | as for a call |
+| `audit_version`, `instance`, `seq`, `transport` | as for a call: a refusal takes its number in the same sequence |
 | `subject`, `client_id` | those of a token that was verified (a refusal after the token, by an extension or by the transport); empty otherwise. A token the server could not verify names nobody, and none of its claims is written |
 
 | Reason | Status | When |
@@ -249,7 +271,7 @@ at the last trusted hop.
 |---|---|
 | every mode | `query_ids` of the line = `query_id` in Trino's history; `trino_user` = Trino's `user`; `source` = `MCP_SERVER_NAME` or `TRINO_SOURCE` |
 | with `trino-tags` | each query carries `request_id=<id>` and `tool=<tool>` in its client tags: the line's `request_id` is in Trino's `clientTags` |
-| with `fingerprint-audit` | `sql_sha256` = the SHA-256 of the text Trino keeps |
+| every mode, since 0.10.0 | `sql_sha256` = the SHA-256 of the text Trino keeps |
 
 What Trino kept of the call above, and of a second call of the same request that Trino refused
 (`/v1/query`):
@@ -290,7 +312,7 @@ are the only record of who called. Keep the audit lines as long as Trino's histo
 | Setting | Test (a workstation, stdio, `service`) | Production (HTTP, the chart) |
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr kept by the host | `json`, read by the cluster's collector |
-| `MCP_EXTENSIONS` | `fingerprint-audit,trino-tags` advised | `token-policy,fingerprint-audit,trino-tags` (`token-policy` when the identity provider gives scopes) |
+| `MCP_EXTENSIONS` | `trino-tags` advised | `token-policy,trino-tags` (`token-policy` when the identity provider gives scopes) |
 | `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id` |
 | identity | `service`, announced at start | `jwt` or `impersonation`, the door strict; `service` only for a named technical account |
 | health port | none (stdio) | `networkPolicy.enabled: true`, `/metrics` open to Prometheus only |
@@ -301,7 +323,7 @@ In the chart, the production profile reads:
 ```yaml
 server:
   logFormat: json
-  extensions: [token-policy, fingerprint-audit, trino-tags]
+  extensions: [token-policy, trino-tags]
   trustedProxies: ["10.128.0.0/14"]   # the router's or the ingress controller's pods
 networkPolicy:
   enabled: true

@@ -25,7 +25,9 @@ from . import __version__
 from .audit import (
     mcp_client_label,
     reset_current_mcp_client,
+    reset_current_rpc,
     set_current_mcp_client,
+    set_current_rpc,
 )
 from .config import BUILTIN_TOOLS, Config, names_of
 from .context import ContextChain, ContextLoop, ContextProvider, ContextSettings, ContextSetup
@@ -133,16 +135,19 @@ class _AuditedServer:
 async def bind_mcp_client(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
     """The SDK middleware that binds, while a message is handled, the MCP client as it
     declared itself (``clientInfo``: at initialization, or in the request's ``_meta`` from the
-    2026-07-28 revision): its name and version, bounded, for the audit line. Declared, never
-    verified: any client may write any name."""
+    2026-07-28 revision): its name and version, bounded, for the audit line; and the
+    protocol revision of the message and its JSON-RPC id. Declared, never verified: any
+    client may write any name and any id."""
     params = getattr(getattr(ctx, "session", None), "client_params", None)
     info = getattr(params, "client_info", None)
     token = set_current_mcp_client(
         mcp_client_label(getattr(info, "name", None), getattr(info, "version", None))
     )
+    rpc = set_current_rpc(getattr(ctx, "protocol_version", None), getattr(ctx, "request_id", None))
     try:
         return await call_next(ctx)
     finally:
+        reset_current_rpc(rpc)
         reset_current_mcp_client(token)
 
 

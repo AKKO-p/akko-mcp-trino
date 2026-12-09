@@ -442,8 +442,8 @@ def _registered_with_audit(read_only=True, **client_kw):
 
 
 def test_execute_query_records_who_called_which_tool_with_which_outcome():
-    """The core's line: when, request id, tool, who, outcome, duration, the join with Trino.
-    The token id, the SQL digest and the tables are an extension's."""
+    """The core's line: when, request id, tool, who, outcome, duration, the join with Trino,
+    and since 0.10.0 what the call did (token id, SQL digest, tables, rows)."""
     mcp, _, audit = _registered_with_audit()
     in_request(lambda: mcp.tools["execute_query"]("SELECT 1"))
     assert len(audit.events) == 1
@@ -454,7 +454,10 @@ def test_execute_query_records_who_called_which_tool_with_which_outcome():
         "alice_admin",
         True,
     )
-    assert set(e.as_dict()) == CORE_FIELDS - {"query_ids_cut", "reason", "status", "extra_dropped"}
+    stamped = {"audit_version", "instance", "seq", "transport", "line_cut"}
+    cuts = {"query_ids_cut", "tables_cut", "metadata_served_cut", "truncated_reason"}
+    refusal = {"reason", "status", "extra_dropped"}
+    assert set(e.as_dict()) == CORE_FIELDS - stamped - cuts - refusal
 
 
 def test_every_tool_is_audited():

@@ -1,7 +1,8 @@
-"""fingerprint-audit: the audit line adds what the call did, joined to Trino by SHA-256.
+"""The fingerprint of a call, in the core's line since 0.10.0; fingerprint-audit, an alias.
 
 Never the SQL text, never the token: the statement's digest, the tables it names, the rows,
 and the tables whose catalogue description reached the caller, within the bound of the line.
+The module of 0.9 stays a name ``MCP_EXTENSIONS`` accepts, and adds nothing.
 """
 
 import json
@@ -30,6 +31,9 @@ FIELDS = [
     "error",
     "duration_ms",
     "query_ids",
+    "protocol_version",
+    "rpc_id",
+    "mcp_session",
     "token_id",
     "sql_sha256",
     "tables",
@@ -55,9 +59,8 @@ class _Trino:
 
 def _execute(sql, max_names=200):
     inner = InMemoryAudit()
-    extension = fingerprint_audit.create(core_config(), {})
     mcp, trino = FakeMCP(), _Trino()
-    register_query_tools(mcp, trino, audit=extension.wrap_audit(inner), audit_max_names=max_names)
+    register_query_tools(mcp, trino, audit=inner, audit_max_names=max_names)
     principal = Principal(subject="alice", token_id="jti-42")
     token = set_current_principal(principal)
     try:
@@ -102,11 +105,10 @@ def test_a_line_past_the_bound_says_how_many_names_it_left():
 def test_a_call_without_a_record_or_a_principal_writes_empty_fields():
     from akko_mcp_trino.audit import AuditEvent
 
-    inner = InMemoryAudit()
-    fingerprint_audit.create(core_config(), {}).wrap_audit(inner).record(
-        AuditEvent(request_id="r", tool="t", subject="", ok=False, error="E")
+    event = AuditEvent(
+        request_id="r", tool="t", subject="", ok=False, error="E", **AuditEvent.of_call(None, None)
     )
-    line = inner.events[0].as_dict()
+    line = event.as_dict()
     assert list(line) == FIELDS
     assert (line["token_id"], line["sql_sha256"], line["tables"]) == ("", "", [])
     assert line["rows"] is None
@@ -132,7 +134,7 @@ def test_metadata_served_lists_only_visible_tables(tmp_path):
         register_query_tools(
             mcp,
             SchemaTrino(tables=("customers", "orders")),
-            audit=fingerprint_audit.create(config, {}).wrap_audit(inner),
+            audit=inner,
             context=setup,
         )
         out = json.loads(in_request(lambda: mcp.tools["describe_schema"]("demo", "sales")))
@@ -144,8 +146,9 @@ def test_metadata_served_lists_only_visible_tables(tmp_path):
     assert "salaries" not in json.dumps(line)
 
 
-def test_the_server_writes_the_fingerprint_through_its_audit(monkeypatch):
-    """Named in MCP_EXTENSIONS, the module is found by its entry point and wraps the audit."""
+def test_the_alias_named_in_the_extensions_leaves_the_cores_line_as_it_is(monkeypatch):
+    """Named in MCP_EXTENSIONS, the module of 0.9 is found by its entry point and changes
+    nothing: the line is the core's."""
     from akko_mcp_trino.extensions import load_extensions
 
     monkeypatch.setattr("akko_mcp_trino.server.TrinoClient", lambda *args, **kwargs: _Trino())
@@ -174,11 +177,25 @@ def test_a_cut_list_of_served_descriptions_says_so_right_after_it():
     assert line["metadata_served_cut"] == 2
 
 
-def test_the_check_line_says_what_the_line_adds():
-    assert fingerprint_audit.create(core_config(), {}).check_lines() == [
-        "fingerprint-audit: the audit line adds token_id, sql_sha256, tables, rows, truncated "
-        "and metadata_served, up to 200 names a list"
+def test_the_check_line_says_the_module_is_an_alias_that_adds_nothing():
+    extension = fingerprint_audit.create(core_config(), {})
+    assert extension.check_lines() == [
+        "fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line "
+        "carries token_id, sql_sha256, tables, rows, truncated and metadata_served"
     ]
+    inner = InMemoryAudit()
+    assert extension.wrap_audit(inner) is inner
+
+
+def test_the_names_of_0_9_stay_for_the_code_that_imports_them():
+    from akko_mcp_trino.audit import CORE_FIELDS, AuditEvent
+
+    assert fingerprint_audit.FINGERPRINT_FIELDS is CORE_FIELDS
+    assert fingerprint_audit.FingerprintEvent is AuditEvent
+    inner = InMemoryAudit()
+    event = AuditEvent(request_id="r", tool="t", subject="", ok=True)
+    fingerprint_audit.FingerprintAudit(inner).record(event)
+    assert inner.events == [event]
 
 
 def test_an_extra_field_never_overwrites_the_fingerprint():

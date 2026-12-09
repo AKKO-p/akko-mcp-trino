@@ -54,7 +54,9 @@ from .audit import (
     current_call,
     current_client_ip,
     current_mcp_client,
+    current_mcp_session,
     current_request_id,
+    current_rpc,
     error_code,
     note,
     reset_call,
@@ -230,6 +232,7 @@ class _Call:
     def _event(self) -> Any:
         """The audit line of the call: refused by the gate, or run."""
         principal = current_principal()
+        protocol_version, rpc_id = current_rpc()
         if self.refused:
             return RefusalEvent(
                 request_id=current_request_id() or "",
@@ -256,6 +259,10 @@ class _Call:
             trino_user=self.call.trino_user,
             query_ids=tuple(self.call.query_ids),
             query_ids_cut=self.call.query_ids_cut,
+            protocol_version=protocol_version,
+            rpc_id=rpc_id,
+            mcp_session=current_mcp_session(),
+            **AuditEvent.of_call(self.call, principal),
         )
 
     def returned(self, out: Any) -> Any:

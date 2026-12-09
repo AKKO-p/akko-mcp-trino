@@ -1,0 +1,204 @@
+"""The calls of the traceability proof, inside the compose network. Run by run.sh.
+
+Each step sends its calls with a request id of its own (``X-Request-Id: trace-<step>-...``),
+so that verify.py finds their lines in the servers' logs, and writes what it sent to
+``/out/sent.json``. Nothing here judges the lines: verify.py reads them once run.sh has
+collected them.
+
+    TRACE_STEPS=all python check.py
+"""
+
+import json
+import os
+import statistics
+import sys
+import time
+
+import anyio
+import httpx
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+
+KEYCLOAK = "https://keycloak:8443/realms/integration/protocol/openid-connect/token"
+CA = "/certs/ca.crt"
+PASSWORD = os.environ["INTEGRATION_PASSWORD"]
+OUT = "/out"
+# The statement whose literal must never reach a line, and the value a row returns that must
+# never reach one either.
+CANARY_SQL = "SELECT name FROM tpch.tiny.nation WHERE name <> 'TRACE-CANARY-SQL-7d1f' ORDER BY 1"
+CANARY_VALUE = "ALGERIA"  # the first nation, read by the statement above
+SERVERS = {
+    "jwt": "http://mcp-jwt:3000/mcp",
+    "stateful": "http://mcp-stateful:3000/mcp",
+    "impersonation": "http://mcp-impersonation:3000/mcp",
+    "service-token": "http://mcp-service-token:3000/mcp",
+    "service": "http://mcp-service:3000/mcp",
+}
+SENT: dict[str, dict] = {}
+
+
+def token(user: str, client: str = "mcp-host") -> str:
+    r = httpx.post(
+        KEYCLOAK,
+        data={
+            "grant_type": "password",
+            "client_id": client,
+            "username": user,
+            "password": PASSWORD,
+        },
+        verify=CA,
+        timeout=20,
+    )
+    r.raise_for_status()
+    return r.json()["access_token"]
+
+
+async def http_calls(url: str, request_id: str, bearer: str | None, modern: bool) -> dict:
+    """One session of the official client: the handshake of 2025-11-25 (initialize) or the
+    discovery of 2026-07-28, then two calls of execute_query."""
+    headers = {"X-Request-Id": request_id}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    sessions: list[str] = []
+
+    async def kept(response):
+        if response.headers.get("mcp-session-id"):
+            sessions.append(response.headers["mcp-session-id"])
+
+    http = create_mcp_http_client(headers=headers)
+    http.event_hooks["response"].append(kept)
+    async with streamable_http_client(url, http_client=http) as (read, write, *_):
+        async with ClientSession(read, write) as s:
+            if modern:
+                await s.discover()
+            else:
+                await s.initialize()
+            first = await s.call_tool("execute_query", {"sql": CANARY_SQL})
+            second = await s.call_tool("list_catalogs", {})
+            return {
+                "revision": s.protocol_version,
+                "session_sent": bool(sessions),
+                "replies_ok": [not first.is_error, not second.is_error],
+                "value_in_reply": CANARY_VALUE in (first.content[0].text if first.content else ""),
+            }
+
+
+async def stdio_calls(request_id: str) -> dict:
+    """The server over stdio, in service mode, as a host launches it; its stderr is kept."""
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "MCP_TRANSPORT": "stdio",
+        "MCP_LOG_FORMAT": "json",
+        "TRINO_IDENTITY_MODE": "service",
+        "MCP_AUTH_ENABLED": "false",
+        "MCP_AUTH_REQUIRED": "false",
+        "TRINO_HOST": "trino",
+        "TRINO_PORT": "8443",
+        "TRINO_HTTP_SCHEME": "https",
+        "TRINO_VERIFY": CA,
+        "TRINO_CATALOG": "tpch",
+        "TRINO_USER": "mcp-service",
+        "TRINO_CLIENT_CERT": "/certs/mcp-service.crt",
+        "TRINO_CLIENT_KEY": "/certs/mcp-service.key",
+    }
+    params = StdioServerParameters(command="python", args=["-m", "akko_mcp_trino"], env=env)
+    with open(f"{OUT}/mcp-stdio.log", "w") as errlog:
+        async with stdio_client(params, errlog=errlog) as (read, write):
+            async with ClientSession(read, write) as s:
+                await s.initialize()
+                first = await s.call_tool("execute_query", {"sql": CANARY_SQL})
+                second = await s.call_tool("list_catalogs", {})
+                return {
+                    "revision": s.protocol_version,
+                    "replies_ok": [not first.is_error, not second.is_error],
+                    "request_id": request_id,
+                }
+
+
+def refused(url: str, request_id: str) -> int:
+    """A request without a token to a strict door: refused before any tool runs."""
+    r = httpx.post(
+        url,
+        headers={
+            "X-Request-Id": request_id,
+            "Accept": "application/json, text/event-stream",
+            "Content-Type": "application/json",
+        },
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+        timeout=20,
+    )
+    return r.status_code
+
+
+def step_line_v2() -> None:
+    """PR 1: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
+    alice = token("alice")
+    runs = [
+        ("jwt-2025", "jwt", alice, False),
+        ("jwt-2026", "jwt", alice, True),
+        ("stateful-2025", "stateful", alice, False),
+        ("impersonation-2025", "impersonation", alice, False),
+        ("service-token-2025", "service-token", alice, False),
+        ("service-2026", "service", None, True),
+    ]
+    for name, server, bearer, modern in runs:
+        rid = f"trace-pr1-{name}"
+        SENT[rid] = {
+            "server": server,
+            **anyio.run(http_calls, SERVERS[server], rid, bearer, modern),
+        }
+    SENT["trace-pr1-stdio"] = {"server": "stdio", **anyio.run(stdio_calls, "trace-pr1-stdio")}
+    rid = "trace-pr1-refused"
+    SENT[rid] = {"server": "jwt", "status": refused(SERVERS["jwt"], rid)}
+
+
+async def timed_calls(url: str, bearer: str, count: int) -> list[float]:
+    """``count`` calls of execute_query in one session, after 20 not timed: seconds each."""
+    http = create_mcp_http_client(headers={"Authorization": f"Bearer {bearer}"})
+    async with streamable_http_client(url, http_client=http) as (read, write, *_):
+        async with ClientSession(read, write) as s:
+            await s.initialize()
+            sql = {"sql": "SELECT name FROM tpch.tiny.nation ORDER BY nationkey"}
+            for _ in range(20):
+                await s.call_tool("execute_query", sql)
+            spent = []
+            for _ in range(count):
+                start = time.perf_counter()
+                reply = await s.call_tool("execute_query", sql)
+                spent.append(time.perf_counter() - start)
+                assert not reply.is_error, reply
+            return spent
+
+
+def step_perf() -> None:
+    """The budget of the design: 200 calls of execute_query on tpch.tiny, p50 and p95, run
+    once on the image before the change and once after (MCP_IMAGE)."""
+    spent = sorted(anyio.run(timed_calls, SERVERS["jwt"], token("alice"), 200))
+    result = {
+        "calls": len(spent),
+        "p50_ms": round(statistics.median(spent) * 1000, 2),
+        "p95_ms": round(spent[int(len(spent) * 0.95) - 1] * 1000, 2),
+        "mean_ms": round(statistics.fmean(spent) * 1000, 2),
+    }
+    SENT["perf"] = result
+    with open(f"{OUT}/perf.json", "w") as out:
+        json.dump(result, out)
+
+
+STEPS = {"line-v2": step_line_v2, "perf": step_perf}
+
+
+def main() -> int:
+    wanted = os.environ.get("TRACE_STEPS", "all")
+    for name, step in STEPS.items():
+        if (wanted == "all" and name != "perf") or name in wanted.split(","):
+            step()
+    with open(f"{OUT}/sent.json", "w") as out:
+        json.dump(SENT, out, indent=2, sort_keys=True)
+    print(json.dumps(SENT, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
