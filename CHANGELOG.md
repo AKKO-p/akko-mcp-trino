@@ -4,6 +4,14 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Fixed
+- The read-only check accepts `SHOW CATALOGS`, `SHOW SCHEMAS`, `SHOW TABLES`, `SHOW COLUMNS` and an opened `SHOW STATS` again with sqlglot 30.37.0 and later, which parse them in the Trino dialect as a structured `Show` rather than an opaque command: a SHOW is decided by its words whatever tree the parser builds, a write below it refuses it, and it names no table for the audit; nothing more is accepted than before.
+
+### Security
+- `filelock` 4.4.1 in the locks (was 4.2.9, affected by advisories fixed in 4.3.0); `sqlglot` 30.39.0 in the locks (was 30.30.0).
+
 ## [0.9.0] - 2026-11-30
 
 ### Added
