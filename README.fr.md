@@ -159,6 +159,7 @@ Ces pages décrivent `main`. La documentation d'une version publiée se trouve �
 | [Configuration](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/configuration.md) | chaque variable, par thème, avec sa valeur par défaut et ses limites |
 | [Sécurité](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/security.md) | ce que couvre la lecture seule, Trino d'abord, les instructions qu'un agent peut envoyer |
 | [Exploitation](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/operations.md) | groupes de ressources, refus, avertissements, audit, santé, métriques, montées de version |
+| [Guide d'audit](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/audit.md) | ce que contient la piste, relier un appel à Trino et à Ranger, ECS, OCSF et OpenTelemetry, DORA |
 | [Plusieurs instances et dimensionnement](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/scaling.md) | révisions du protocole et affinité, dimensionner un réplica, un arrêt propre, mises à jour, autoscaling |
 | [Politique de versions](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/versioning.md) | numéros de version, ce qui peut casser, durée de prise en charge |
 | [Notes de conception](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/fr/design-notes.md) | pourquoi le serveur est construit ainsi, et quelques questions |

@@ -153,4 +153,10 @@ for needle in "$JWT_SHAPE" "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" state-ca
     echo "  FAIL  $shown: in $hits outputs of Trino or Ranger"; failed=1; fi
 done
 echo "  searched: $(cd "$TRACE_OUT" && ls mcp-*.log verify.out trino*.log trino-*.jsonl ranger*.jsonl otel-*.json 2>/dev/null | tr '\n' ' ')"
+# The audit guide on what the run collected (its SIEM examples, its join as written). It reads
+# the Ranger phase too, so it runs with every step only, or when asked by its name.
+if [ "$TRACE_STEPS" = "all" ] || [[ ",$TRACE_STEPS," == *,audit-guide,* ]]; then
+  echo "== 7. The audit guide"
+  TRACE_OUT="$TRACE_OUT" bash trace/audit-guide/run.sh || failed=1
+fi
 [ $failed -eq 0 ] && echo "== TRACE OK ==" || { echo "== TRACE FAILED =="; exit 1; }

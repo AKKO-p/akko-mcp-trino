@@ -403,6 +403,8 @@ audit line say who called.
 
 ### Sending the lines to a SIEM
 
+- The [audit guide](audit.md) maps the lines to ECS, OCSF and OpenTelemetry, with a Vector and
+  an OpenTelemetry Collector example, and joins a call to Trino's history and Ranger's audit.
 - Set `MCP_LOG_FORMAT=json`: each line is one JSON object, which a collector (Fluent Bit,
   Vector, the OpenTelemetry Collector, the platform's) reads without a parser. Route the
   `mcp.audit` logger, or the lines that have an `event` field, to the audit index.

@@ -156,6 +156,7 @@ These pages describe `main`. The documentation of a release is at its tag.
 | [Configuration](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/configuration.md) | every variable, by theme, with its default and its limits |
 | [Security](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/security.md) | what read-only covers, Trino first, the statements an agent may send |
 | [Operations](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/operations.md) | resource groups, refusals, warnings, audit, health, metrics, upgrades |
+| [Audit guide](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/audit.md) | what the trail holds, joining a call to Trino and Ranger, ECS, OCSF and OpenTelemetry, DORA |
 | [Several instances and sizing](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/scaling.md) | protocol revisions and affinity, sizing a replica, a clean stop, upgrades, autoscaling |
 | [Versioning policy](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/versioning.md) | version numbers, what may break, how long a version is supported |
 | [Design notes](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/design-notes.md) | why the server is built this way, and a few questions |

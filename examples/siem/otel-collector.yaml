@@ -1,0 +1,66 @@
+# OpenTelemetry Collector (contrib): the audit lines of akko-mcp-trino (MCP_LOG_FORMAT=json) as
+# OpenTelemetry log records, with the names of the OpenTelemetry semantic conventions where one
+# exists, as docs/en/audit.md describes. The lines that are not the audit's are dropped. A line
+# keeps every field it has; a record carries the trace of its call (trace_id), so that a
+# backend that holds the spans (MCP_OTEL=on) shows the line with them.
+#
+#   AUDIT_LOGS='/var/log/containers/akko-mcp-trino-*.log' SIEM_OUT=/var/lib/siem \
+#     otelcol-contrib --config examples/siem/otel-collector.yaml
+#
+# Replace the file exporter with the exporter of your backend (otlphttp, elasticsearch with
+# mapping mode ecs, splunk_hec, ...). On Kubernetes, the filelog receiver reads the container
+# logs; add its container parser before the json_parser.
+
+receivers:
+  filelog/mcp:
+    include: ["${env:AUDIT_LOGS:-/var/log/akko-mcp-trino/*.log}"]
+    start_at: beginning
+    operators:
+      - type: json_parser
+        if: 'body matches "^\\{"'
+        parse_to: attributes
+        timestamp:
+          parse_from: attributes.ts
+          layout_type: gotime
+          layout: "2006-01-02T15:04:05.000Z07:00"
+        severity:
+          parse_from: attributes.level
+
+processors:
+  filter/audit:
+    error_mode: ignore
+    logs:
+      log_record:
+        - 'attributes["logger"] != "mcp.audit"'
+  transform/audit:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.event_name, Concat(["akko_mcp_trino", log.attributes["event"]], "."))
+          - set(log.trace_id.string, log.attributes["trace_id"]) where log.attributes["trace_id"] != nil and log.attributes["trace_id"] != ""
+          - set(log.attributes["user.name"], log.attributes["subject"]) where log.attributes["subject"] != nil and log.attributes["subject"] != ""
+          - set(log.attributes["client.address"], log.attributes["client_ip"]) where log.attributes["client_ip"] != nil and log.attributes["client_ip"] != ""
+          - set(log.attributes["gen_ai.tool.name"], log.attributes["tool"]) where log.attributes["tool"] != nil
+          - set(log.attributes["mcp.protocol.version"], log.attributes["protocol_version"]) where log.attributes["protocol_version"] != nil
+          - set(log.attributes["jsonrpc.request.id"], log.attributes["rpc_id"]) where log.attributes["rpc_id"] != nil and log.attributes["rpc_id"] != ""
+          - set(log.attributes["error.type"], log.attributes["error"]) where log.attributes["error"] != nil and log.attributes["error"] != ""
+          - set(log.attributes["error.type"], log.attributes["reason"]) where log.attributes["event"] == "refused"
+          - set(log.attributes["http.response.status_code"], log.attributes["status"]) where log.attributes["status"] != nil
+          - set(log.attributes["akko.mcp_trino.request_id"], log.attributes["request_id"]) where log.attributes["request_id"] != nil
+          - delete_key(log.attributes, "ts")
+          - delete_key(log.attributes, "level")
+  resource/service:
+    attributes:
+      - {key: service.name, value: akko-mcp-trino, action: upsert}
+
+exporters:
+  file/audit:
+    path: ${env:SIEM_OUT:-/var/lib/siem}/otel-logs.jsonl
+
+service:
+  pipelines:
+    logs:
+      receivers: [filelog/mcp]
+      processors: [filter/audit, transform/audit, resource/service]
+      exporters: [file/audit]

@@ -1,0 +1,274 @@
+# Vector: the audit lines of akko-mcp-trino (MCP_LOG_FORMAT=json), mapped to the Elastic Common
+# Schema (ECS 9.6) and to OCSF 1.10 (API Activity, Application Lifecycle), as
+# docs/en/audit.md describes the mapping. The lines that are not the audit's (the technical
+# log lines, Vector's own) are dropped. Every field of a line that the mapping does not name
+# goes, unchanged, under `akko_mcp_trino` (ECS) or `unmapped` (OCSF): nothing is lost.
+#
+#   vector --config examples/siem/vector.yaml
+#   vector test examples/siem/vector.yaml          # the tests at the end of this file
+#
+# It reads /var/log/akko-mcp-trino/*.log and writes /var/lib/siem/ecs.jsonl and ocsf.jsonl:
+# change those paths here (Vector does not read environment variables in its configuration
+# unless it runs with --dangerously-allow-env-var-interpolation).
+# On Kubernetes, replace the file source with a kubernetes_logs source, and the file sinks with
+# the sink of your SIEM (elasticsearch, splunk_hec_logs, aws_s3 for Security Lake, ...).
+
+sources:
+  mcp_logs:
+    type: file
+    include: ["/var/log/akko-mcp-trino/*.log"]
+    read_from: beginning
+    # Two servers' logs may start with the same lines (the same warnings): told apart by their
+    # inode, not by a checksum of their first lines, Vector's default.
+    fingerprint: {strategy: device_and_inode}
+
+transforms:
+  # The audit lines only, as JSON objects.
+  audit_lines:
+    type: remap
+    inputs: [mcp_logs]
+    drop_on_abort: true
+    source: |
+      line, err = parse_json(.message)
+      if err != null || !is_object(line) { abort }
+      line = object!(line)
+      if line.logger != "mcp.audit" { abort }
+      . = line
+
+  ecs:
+    type: remap
+    inputs: [audit_lines]
+    source: |
+      line = .
+      mapped = ["ts", "level", "logger", "event", "request_id", "subject", "client_ip",
+                "mcp_client", "ok", "error", "duration_ms", "reason", "status", "trace_id",
+                "seq", "instance", "version"]
+      # A new event, whose fields the type checker does not fix in advance.
+      . = object!(parse_json!("{}"))
+      ."@timestamp" = line.ts
+      .ecs.version = "9.6.0"
+      .log.level = line.level
+      .log.logger = line.logger
+      .event.kind = "event"
+      .event.action = line.event
+      .event.sequence = line.seq
+      .event.dataset = "akko_mcp_trino.audit"
+      .service.name = "akko-mcp-trino"
+      .service.node.name = line.instance
+      if line.event == "tool_call" {
+        .event.category = ["api"]
+        .event.type = ["access"]
+        .event.outcome = if line.ok == true { "success" } else { "failure" }
+      } else if line.event == "refused" {
+        .event.category = ["api"]
+        .event.type = ["denied"]
+        .event.outcome = "failure"
+      } else {
+        .event.category = ["process"]
+        .event.type = if line.event == "server_start" { ["start"] } else { ["end"] }
+      }
+      if is_integer(line.duration_ms) { .event.duration = int!(line.duration_ms) * 1000000 }
+      if is_string(line.reason) && line.reason != "" { .event.reason = line.reason }
+      if is_string(line.error) && line.error != "" { .error.code = line.error }
+      if is_integer(line.status) { .http.response.status_code = line.status }
+      if is_string(line.request_id) && line.request_id != "" { .http.request.id = line.request_id }
+      if is_string(line.subject) && line.subject != "" { .user.name = line.subject }
+      if is_string(line.client_ip) && line.client_ip != "" { .client.ip = line.client_ip }
+      if is_string(line.mcp_client) && line.mcp_client != "" { .user_agent.original = line.mcp_client }
+      if is_string(line.trace_id) && line.trace_id != "" { .trace.id = line.trace_id }
+      if is_string(line.version) { .service.version = line.version }
+      .akko_mcp_trino = filter(line) -> |key, _value| { !includes(mapped, key) }
+
+  ocsf:
+    type: remap
+    inputs: [audit_lines]
+    source: |
+      line = .
+      mapped = ["ts", "level", "logger", "event", "request_id", "tool", "subject", "client_id",
+                "mcp_client", "client_ip", "ok", "error", "duration_ms", "reason", "status",
+                "protocol_version", "mcp_session", "trace_id", "tables", "seq", "version"]
+      api = line.event == "tool_call" || line.event == "refused"
+      activity = 4
+      name = "Stop"
+      if line.event == "tool_call" {
+        activity = 2
+        name = "Read"
+      } else if line.event == "refused" {
+        activity = 99
+        name = "Other"
+      } else if line.event == "server_start" {
+        activity = 3
+        name = "Start"
+      }
+      class = if api { 6003 } else { 6002 }
+      # A new event, whose fields the type checker does not fix in advance.
+      . = object!(parse_json!("{}"))
+      .class_uid = class
+      .class_name = if api { "API Activity" } else { "Application Lifecycle" }
+      .category_uid = 6
+      .category_name = "Application Activity"
+      .activity_id = activity
+      .activity_name = name
+      .type_uid = class * 100 + activity
+      .time = to_unix_timestamp(parse_timestamp!(line.ts, "%Y-%m-%dT%H:%M:%S%.fZ"), unit: "milliseconds")
+      .severity_id = 1
+      .severity = "Informational"
+      .metadata.version = "1.10.0"
+      .metadata.product.name = "akko-mcp-trino"
+      .metadata.log_name = line.logger
+      .metadata.log_level = line.level
+      .metadata.original_time = line.ts
+      .metadata.sequence = line.seq
+      if is_string(line.version) { .metadata.product.version = line.version }
+      if is_string(line.reason) && line.reason != "" { .status_detail = line.reason }
+      if api {
+        .api.operation = if is_string(line.tool) { line.tool } else { line.event }
+        .api.service.name = "akko-mcp-trino"
+        .api.request.uid = line.request_id
+        if is_string(line.protocol_version) { .api.version = line.protocol_version }
+        ok = line.event == "tool_call" && line.ok == true
+        .status_id = if ok { 1 } else { 2 }
+        .status = if ok { "Success" } else { "Failure" }
+        if is_string(line.error) && line.error != "" {
+          .status_code = line.error
+          .api.response.error = line.error
+        }
+        if is_integer(line.status) {
+          .status_code = to_string!(line.status)
+          .api.response.code = line.status
+        }
+        if is_integer(line.duration_ms) { .duration = line.duration_ms }
+        .actor = object!(parse_json!("{}"))
+        if is_string(line.subject) && line.subject != "" { .actor.user.name = line.subject }
+        if is_string(line.client_id) && line.client_id != "" { .actor.app_uid = line.client_id }
+        if is_string(line.mcp_client) && line.mcp_client != "" { .actor.app_name = line.mcp_client }
+        if is_string(line.mcp_session) && line.mcp_session != "" { .actor.session.uid = line.mcp_session }
+        if is_string(line.client_ip) && line.client_ip != "" {
+          .src_endpoint.ip = line.client_ip
+        } else {
+          .src_endpoint.name = if is_string(line.transport) { line.transport } else { "stdio" }
+        }
+        if is_string(line.trace_id) && line.trace_id != "" { .trace.uid = line.trace_id }
+        if is_array(line.tables) && length(array!(line.tables)) > 0 {
+          .resources = map_values(array!(line.tables)) -> |table| {
+            {"name": table, "type": "table"}
+          }
+        }
+      } else {
+        .app.name = "akko-mcp-trino"
+        if is_string(line.version) { .app.version = line.version }
+      }
+      .unmapped = filter(line) -> |key, _value| { !includes(mapped, key) }
+
+sinks:
+  ecs_file:
+    type: file
+    inputs: [ecs]
+    path: /var/lib/siem/ecs.jsonl
+    encoding: {codec: json}
+  ocsf_file:
+    type: file
+    inputs: [ocsf]
+    path: /var/lib/siem/ocsf.jsonl
+    encoding: {codec: json}
+
+tests:
+  - name: a tool call Trino answered
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: '{"ts":"2026-12-10T14:32:47.501Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"7f3a2c19e0b84d6a9c1e5b2f8d4a6c03","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":true,"error":"","duration_ms":2140,"query_ids":["20261210_143245_00003_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","parent_span_id":"00f067aa0ba902b7","trace_origin":"client","token_id":"jti-0001","sql_sha256":"86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff","tables":["tpch.tiny.nation"],"rows":25,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"d1006c0b22ec","seq":1,"transport":"streamable-http"}'
+    outputs:
+      - extract_from: ecs
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(."@timestamp", "2026-12-10T14:32:47.501Z")
+              assert_eq!(.event.category, ["api"])
+              assert_eq!(.event.outcome, "success")
+              assert_eq!(.event.duration, 2140000000)
+              assert_eq!(.user.name, "alice")
+              assert_eq!(.client.ip, "10.0.4.17")
+              assert_eq!(.http.request.id, "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03")
+              assert_eq!(.trace.id, "4bf92f3577b34da6a3ce929d0e0e4736")
+              assert_eq!(.akko_mcp_trino.query_ids, ["20261210_143245_00003_ksuah"])
+              assert_eq!(.akko_mcp_trino.trino_user, "alice")
+              assert!(!exists(.akko_mcp_trino.subject))
+      - extract_from: ocsf
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.type_uid, 600302)
+              assert_eq!(.time, 1796913167501)
+              assert_eq!(.status_id, 1)
+              assert_eq!(.api.operation, "execute_query")
+              assert_eq!(.api.request.uid, "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03")
+              assert_eq!(.actor.user.name, "alice")
+              assert_eq!(.actor.app_uid, "reporting-agent")
+              assert_eq!(.src_endpoint.ip, "10.0.4.17")
+              assert_eq!(.resources, [{"name": "tpch.tiny.nation", "type": "table"}])
+              assert_eq!(.unmapped.sql_sha256, "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff")
+  - name: a call Trino refused
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: '{"ts":"2026-12-10T14:33:17.727Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"0af7651916cd43dd8448eb211c80319c","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":false,"error":"USER_ERROR:PERMISSION_DENIED","duration_ms":41,"query_ids":["20261210_143317_00092_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"","parent_span_id":"","trace_origin":"","token_id":"jti-0001","sql_sha256":"2a88c743c269b1aacc0c90a51df1db48e0ae4beda7855fa014682b6fb2bfcc9a","tables":["tpch.sf1.region"],"rows":null,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"0882bfde3326","seq":2,"transport":"streamable-http"}'
+    outputs:
+      - extract_from: ocsf
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.status_id, 2)
+              assert_eq!(.status_code, "USER_ERROR:PERMISSION_DENIED")
+              assert!(!exists(.trace))
+  - name: a request refused before any tool
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: '{"ts":"2026-12-10T14:32:52.464Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b7ad6b7169203331b7ad6b7169203331","reason":"missing_token","status":401,"client_ip":"10.0.4.17","subject":"","client_id":"","audit_version":2,"instance":"d1006c0b22ec","seq":5,"transport":"streamable-http"}'
+    outputs:
+      - extract_from: ecs
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.type, ["denied"])
+              assert_eq!(.event.outcome, "failure")
+              assert_eq!(.event.reason, "missing_token")
+              assert_eq!(.http.response.status_code, 401)
+              assert!(!exists(.user))
+      - extract_from: ocsf
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.type_uid, 600399)
+              assert_eq!(.status_code, "401")
+              assert_eq!(.status_detail, "missing_token")
+              assert_eq!(.api.operation, "refused")
+  - name: a server's start and stop
+    inputs:
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: '{"ts":"2026-12-10T14:32:40.116Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"6b894563df6fb62263e1d61cc64519bcdb4ec250","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"93483b12d5210cbb30c1a4d10ba0c6d7a72b054d9a87b1cc29d86a45be7244c6","audit_version":2,"instance":"d1006c0b22ec","seq":0,"transport":"streamable-http"}'
+      - insert_at: audit_lines
+        type: log
+        log_fields:
+          message: 'not a line of the audit'
+    outputs:
+      - extract_from: ecs
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.event.category, ["process"])
+              assert_eq!(.event.type, ["start"])
+              assert_eq!(.service.version, "0.10.0")
+              assert_eq!(.akko_mcp_trino.config_sha256, "93483b12d5210cbb30c1a4d10ba0c6d7a72b054d9a87b1cc29d86a45be7244c6")
+      - extract_from: ocsf
+        conditions:
+          - type: vrl
+            source: |
+              assert_eq!(.type_uid, 600203)
+              assert_eq!(.app.version, "0.10.0")
