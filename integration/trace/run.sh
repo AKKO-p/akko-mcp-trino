@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The live proof of the traceability of 0.10.0: integration/compose.yaml with
-# integration/trace/compose.yaml, the servers the proof needs, the calls of check.py, the
+# The integration checks of the traceability of 0.10.0: integration/compose.yaml with
+# integration/trace/compose.yaml, the servers the checks need, the calls of check.py, the
 # lines judged by verify.py, then a search of every output for a token, the password of
 # the run and the canaries. Everything it collects stays in TRACE_OUT; everything it starts
 # is removed unless KEEP=1. The image is built from this repository when MCP_IMAGE names
