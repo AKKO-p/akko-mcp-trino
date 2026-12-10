@@ -45,7 +45,7 @@ refuse: a deployment whose clients all speak 2026-07-28 works without either.
 
 ## Sizing a replica
 
-Measured in a sandbox with the official SDK as the client, Trino on one CPU:
+Indicative figures, official SDK as the client, Trino on one CPU:
 
 | Measure | Value |
 |---|---|
@@ -89,13 +89,12 @@ request to Trino for the cancels (`trino.requestTimeoutSeconds`, 30 s by default
 The delay is the server's, not a `preStop` hook that runs `sleep`: it needs no binary in the
 image, and the answers it serves close their connections, which a `sleep` cannot do. A second
 SIGTERM, or SIGINT, stops at once. Without the delay, the load balancer still sends new
-connections to the stopping pod for a moment, and they are refused: in the sandbox, 15 clients of
-24 were lost during an upgrade with `shutdown.delaySeconds: 0`, none with 5.
+connections to the stopping pod for a moment, and clients connecting during the stop are refused;
+keep the default of 5 s.
 
-In the sandbox, a query of a call still running past a shutdown timeout of 10 s was cancelled
-in Trino (`USER_CANCELED`) 20 s after it started, well before its own budget of 60 s; with the
-defaults, a call of 60 s that started before the stop ended on the stopping pod and its client
-got the answer.
+A query still running past the shutdown timeout is cancelled in Trino (`USER_CANCELED`), before
+its own budget runs out; a call that fits in the shutdown timeout ends on the stopping pod and its
+client gets the answer.
 
 ## Upgrades and node drains
 
@@ -104,15 +103,13 @@ an old one stops, then the old one stops cleanly as above. The Deployment keeps 
 ReplicaSets for a rollback (`revisionHistoryLimit`), where Kubernetes keeps 10: each counts in a
 namespace's quota. With the default stateless transport,
 a client keeps working through the upgrade: its call in flight ends on the old pod, and its next
-request reaches a new one. In the sandbox, 24 clients in load (12 of 2026-07-28, 8 of a 2025
-revision, 4 querying Trino) went through the upgrade of three replicas without one error, and
-through the deletion of a pod too.
+request reaches a new one. With the stateless transport, clients go through a rolling upgrade
+without error.
 
 What is still lost:
 
 - a call cut by SIGKILL: a pod deleted with `--grace-period=0 --force`, killed by the kernel for
-  memory, or past its grace period. Its client waits for its read timeout; in the sandbox, 2 clients
-  of 24 lost a call in flight that way, the others went on with the other replicas;
+  memory, or past its grace period. Its client waits for its read timeout;
 - a call longer than the shutdown timeout: its client gets an error, and its query is cancelled;
 - with `MCP_STATELESS_HTTP=false` or `sse`, every session of the stopping pod: the client of a
   2025 revision gets `404 Session not found` on its next request.

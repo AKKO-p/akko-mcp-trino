@@ -1,4 +1,4 @@
-"""The MCP client of the chart's live proof, run in a pod of the release's namespace.
+"""The MCP client of the chart's integration test, run in a pod of the release's namespace.
 
 MODE=service mints tokens with the test key; MODE=jwt asks the test Keycloak for the
 users' tokens. Then it checks the door and a few tool calls through the release's

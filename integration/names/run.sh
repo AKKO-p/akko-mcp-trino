@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live proof that names are quoted, never filtered: starts a disposable Trino with an
+# The integration test that names are quoted, never filtered: starts a disposable Trino with an
 # Iceberg catalog and a memory catalog, creates tables whose names the server once refused
 # (an Iceberg metadata table such as orders$snapshots, accented and mixed-case names, a
 # schema that starts with a digit, a name with a double quote), runs check.py through the

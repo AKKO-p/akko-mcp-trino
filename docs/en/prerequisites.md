@@ -27,7 +27,7 @@ Optional: a Prometheus server to scrape `/metrics`.
 | Identity providers | any OIDC provider that publishes a JWKS; OAuth 2.0 Token Exchange, RFC 8693 (`jwt` mode) | Keycloak, standard token exchange |
 | MCP | protocol negotiated by the official `mcp` SDK 2.3 (initialize handshake revisions 2024-11-05 to 2025-11-25, and the stateless 2026-07-28 revision); transports `streamable-http`, `sse` and `stdio` | all three transports, official SDK client at its default revision, in CI |
 | MCP hosts | remote: any host that sends a bearer header; local: any stdio host | the Python SDK, the example agent |
-| Models | any: the server never talks to a model | not tested in CI; the sandbox's [agent reports](https://github.com/AKKO-p/akko-sandbox/tree/main/agent/reports) measure models that drive the tools |
+| Models | any: the server never talks to a model | not tested in CI |
 
 The images the integration suite runs, Keycloak and Trino included, are pinned in
 [`integration/compose.yaml`](../../integration/compose.yaml).

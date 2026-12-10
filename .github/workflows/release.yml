@@ -144,7 +144,7 @@ jobs:
         with:
           name: dist
           path: dist/
-      - uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+      - uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           path: .
           format: spdx-json
@@ -152,7 +152,7 @@ jobs:
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/*
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: v3.1.4
       # A Sigstore bundle beside each package: cosign verify-blob checks it offline.
@@ -342,7 +342,7 @@ jobs:
           if [ "$VARIANT" = debian ]; then d=$DEBIAN; else d=$UBI9; fi
           echo "digest=$d" >> "$GITHUB_OUTPUT"
       - if: steps.digest.outputs.digest != ''
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: v3.1.4
       - if: steps.digest.outputs.digest != ''
@@ -357,7 +357,7 @@ jobs:
           username: ${{ vars.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - if: steps.digest.outputs.digest != ''
-        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c  # v0.24.3
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56  # v0.24.4
         with:
           image: ${{ needs.ref.outputs.ghcr }}@${{ steps.digest.outputs.digest }}
           format: spdx-json
@@ -435,7 +435,7 @@ jobs:
           tar -xzf helm.tgz -C "$RUNNER_TEMP/bin" --strip-components 1 linux-amd64/helm
           rm helm.tgz
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532  # v4.1.3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: v3.1.4
       - name: push the chart to GHCR and sign it there

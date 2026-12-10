@@ -191,9 +191,9 @@ def test_token_id_is_empty_when_the_token_has_no_jti():
 
 
 def test_a_token_issued_one_second_in_the_future_is_accepted_within_leeway():
-    """Found live on 13 September 2026: the issuer's clock was one second ahead
-    of the server's, every fresh token had `iat` in the future, and one request
-    in three got a 401. Clocks drift; a leeway of a few seconds is standard."""
+    """An issuer's clock may run a second ahead of the server's, so that every
+    fresh token has `iat` in the future. Clocks drift; a leeway of a few seconds
+    is standard."""
     tok = _sign({"sub": "u", "iat": int(time.time()) + 2, "nbf": int(time.time()) + 2})
     assert _jwks_provider().verify(_bearer(tok)) is not None
 
@@ -366,16 +366,17 @@ def test_mcp_jwt_user_claim_names_the_user_from_that_claim_only():
     """An identity provider that puts the user in sub (the OpenID Connect standard) and
     something else in preferred_username: MCP_JWT_USER_CLAIM=sub picks sub."""
     provider = _built_for(jwt_user_claim="sub")
-    p = provider.verify(_bearer(_sign({"sub": "A12345", "preferred_username": "Jean D."})))
-    assert p.subject == "A12345"
+    p = provider.verify(_bearer(_sign({"sub": "alice", "preferred_username": "alice@example.com"})))
+    assert p.subject == "alice"
 
 
 def test_a_token_without_the_named_claim_is_refused_not_read_from_another():
     provider = _built_for(jwt_user_claim="upn")
-    assert provider.verify(_bearer(_sign({"sub": "A12345", "preferred_username": "x"}))) is None
+    assert provider.verify(_bearer(_sign({"sub": "alice", "preferred_username": "x"}))) is None
     assert provider.verify(_bearer(_sign({"upn": ""}))) is None
-    assert provider.verify(_bearer(_sign({"upn": ["A12345"]}))) is None
-    assert provider.verify(_bearer(_sign({"upn": "A12345"}))).subject == "A12345"
+    assert provider.verify(_bearer(_sign({"upn": ["alice@example.com"]}))) is None
+    upn = "alice@example.com"
+    assert provider.verify(_bearer(_sign({"upn": upn}))).subject == upn
 
 
 def test_sub_names_the_user_by_default_the_openid_connect_standard():

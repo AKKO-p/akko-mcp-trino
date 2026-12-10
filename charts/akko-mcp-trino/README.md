@@ -231,7 +231,7 @@ itself, from `existingSecret` (`TRINO_PASSWORD`, `TRINO_TOKEN_EXCHANGE_CLIENT_SE
 refused: two entries of one name, which the API server rejects. `extraEnvFrom` comes before the
 chart's ConfigMap, so the chart's settings win on a duplicate.
 
-## What is proven live, and what is only rendered
+## What the integration tests cover
 
 [`integration/helm/run.sh`](../../integration/helm/run.sh) installs the chart on a
 cluster in two passes:
@@ -318,5 +318,5 @@ PodDisruptionBudget and the anti-affinity.
 defaults with the required values, OpenShift, impersonation, Trino Gateway), the output
 is validated by `kubeconform` against Kubernetes 1.27 to 1.36 and the OpenShift schema of
 the Route, and `ct lint` checks the chart.
-[`integration/helm/run.sh`](../../integration/helm/run.sh) is the live proof on a cluster
+[`integration/helm/run.sh`](../../integration/helm/run.sh) is the integration test on a cluster
 (see above); it removes everything it created.
