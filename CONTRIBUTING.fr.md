@@ -145,8 +145,8 @@ bash scripts/lock.sh pins pytest pytest-cov   # les versions de dev.txt, pour un
 PIP_COMPILE_ARGS="--upgrade-package sqlglot" bash scripts/lock.sh compile   # un paquet à sa dernière version
 ```
 
-Le verrou `kerberos` demande `libkrb5-dev` pour être compilé. Une exécution réelle de `check`, après
-l'ajout de `pyyaml` à `image.in` sans nouvelle compilation :
+Le verrou `kerberos` demande `libkrb5-dev` pour être compilé. La sortie de `check` après l'ajout
+de `pyyaml` à `image.in` sans nouvelle compilation :
 
 ```text
 +    --hash=sha256:fc09d0aa354569bc501d4e787133afc08552722d3ab34836a80547331bb5d4a0

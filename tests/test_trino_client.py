@@ -536,8 +536,8 @@ def test_impersonation_runs_the_query_as_the_verified_caller_with_the_servers_ac
 
 
 def test_impersonation_readiness_runs_as_the_servers_account_impersonating_no_one(monkeypatch):
-    """Found on the live integration run: readiness has no caller, and must not be refused
-    for it; it runs as the server's own account."""
+    """Readiness has no caller, and must not be refused for it; it runs as the server's
+    own account."""
     seen = _capture(monkeypatch)
     TrinoClient(_imp_cfg()).ping()
     assert seen["user"] == "svc" and seen["auth"]._username == "svc"
@@ -962,8 +962,8 @@ class _BlockingStart(_Cancellable):
 
 
 def test_a_query_named_after_its_budget_ran_out_is_cancelled_as_soon_as_it_is_named(monkeypatch):
-    """Found in review on 2026-09-27 with the real client: the cancel came before Trino named
-    the query, and the query ran on for as long as it took to bring its first rows."""
+    """A cancel that comes before Trino names the query must not let the query run on for
+    as long as it takes to bring its first rows."""
     import time
 
     import pytest
