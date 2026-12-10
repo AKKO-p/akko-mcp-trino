@@ -26,7 +26,8 @@ export TRINO_SHARED_SECRET="$(secret)" KEYCLOAK_ADMIN_PASSWORD="$(secret)"
 export TRACE_MYSQL_PASSWORD="$(secret)"
 export TRACE_RANGER="$TRACE_OUT/ranger"
 compose() { docker compose -f compose.yaml -f trace/compose.yaml "$@"; }
-SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge mcp-quiet"
+SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge mcp-quiet
+  mcp-log-error mcp-log-debug"
 RANGER_SERVERS="mcp-ranger mcp-ranger24"
 wants() { [ "$TRACE_STEPS" = "all" ] || [[ ",$TRACE_STEPS," == *,$1,* ]]; }
 failed=0
@@ -130,9 +131,16 @@ for needle in eyJ "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" TRACE-CANARY-SQL-
   if [ "$hits" = "0" ]; then echo "  OK    $shown: in no server log"; else
     echo "  FAIL  $shown: in $hits server logs"; failed=1; fi
 done
-for needle in eyJ "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" state-canary-3e9a baggage-canary-77d0; do
-  case "$needle" in eyJ|*-canary-*) shown="$needle" ;; *) shown="a secret of the run" ;; esac
-  hits=$(grep -l -- "$needle" $TRINO_SIDE 2>/dev/null | wc -l | tr -d ' ')
+# Trino's statistics hold base64 blobs where the three letters of a token's start can show up by
+# chance: on that side a token is searched by its shape, a header, a dot, a payload, a dot.
+JWT_SHAPE='eyJ[A-Za-z0-9_-]{8,}[.][A-Za-z0-9_-]{8,}[.]'
+for needle in "$JWT_SHAPE" "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" state-canary-3e9a baggage-canary-77d0; do
+  case "$needle" in "$JWT_SHAPE") shown="a token" ;; *-canary-*) shown="$needle" ;; *) shown="a secret of the run" ;; esac
+  if [ "$needle" = "$JWT_SHAPE" ]; then
+    hits=$(grep -lE -- "$needle" $TRINO_SIDE 2>/dev/null | wc -l | tr -d ' ')
+  else
+    hits=$(grep -lF -- "$needle" $TRINO_SIDE 2>/dev/null | wc -l | tr -d ' ')
+  fi
   if [ "$hits" = "0" ]; then echo "  OK    $shown: nowhere Trino or Ranger keeps it"; else
     echo "  FAIL  $shown: in $hits outputs of Trino or Ranger"; failed=1; fi
 done

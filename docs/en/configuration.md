@@ -127,6 +127,8 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 |---|---|---|
 | `MCP_AUDIT_MAX_NAMES` | the names each list of a call's audit record keeps (its tables, the tables whose description it served, the ids of its Trino queries), from 1 to 100000. The others are counted, once each, never written | `200` |
 | `MCP_LOG_FORMAT` | the log lines: `text` (`LEVEL:logger:message`, as in earlier versions) or `json` (one JSON object a line, with `ts`, `level`, `logger`, and the audit's fields at the top level). Every audit line has its `ts` in both. See [Audit and logs](operations.md#audit-and-logs) | `text` |
+| `MCP_LOG_LEVEL` | the level of the technical log lines: `DEBUG`, `INFO`, `WARNING` or `ERROR`. The audit is written at every level, through a handler of its own; no level writes a statement, a token or a value read, and the libraries that write request URLs or bodies (`httpx`, `httpcore`, `httpx2`, `httpcore2`, `urllib3`, `trino`, `sse_starlette`) never go below `WARNING`. See [Operations](operations.md#log-levels) | `INFO` |
+| `MCP_SDK_LOG_LEVEL` | the level of the MCP SDK's own loggers (`mcp.*`, the audit excepted). At `INFO` they write session ids, at `DEBUG` the requests, statements included: raise it for a diagnosis only, and `--check` says so | `WARNING` |
 | `MCP_TRUSTED_PROXIES` | the proxies in front of the server, comma-separated CIDR or addresses: the audit reads the client's address from their `X-Forwarded-For`, from the right, up to the first address that is not one of them, and the `traceparent` header they set links a call's line to their trace (`trace_origin` `edge`). An address or a network that does not parse refuses to start | none: the address of the peer |
 
 ## Plugins and extensions
