@@ -160,11 +160,12 @@ def _takes_tools(registrar: Any) -> bool:
     return True
 
 
-def _expose(config: Config, mcp: Any, added: list[str]) -> None:
+def _expose(config: Config, mcp: Any, added: list[str]) -> list[str]:
     """Remove the tools the configuration leaves out (``Config.exposed_tools``, and the
     added tools ``MCP_EXCLUDE_TOOLS`` names): a tool left out is absent from tools/list,
     and a call to it is refused as one to an unknown tool. An excluded name that is no
-    tool of this server, or nothing left to expose, refuses to start."""
+    tool of this server, or nothing left to expose, refuses to start. Returns the tools
+    exposed: the built-in ones, then the added ones, in the order they were registered."""
     exposed = set(config.exposed_tools())
     for name in BUILTIN_TOOLS:
         if name not in exposed:
@@ -179,6 +180,7 @@ def _expose(config: Config, mcp: Any, added: list[str]) -> None:
         mcp.remove_tool(name)
     if not exposed and not set(added) - excluded:
         raise ValueError("MCP_TOOLSETS, MCP_TOOLS and MCP_EXCLUDE_TOOLS leave no tool exposed")
+    return [*config.exposed_tools(), *[name for name in added if name not in excluded]]
 
 
 def build_server(
@@ -192,6 +194,7 @@ def build_server(
     context_providers: Sequence[ContextProvider] = (),
     context_started: Callable[[ContextSetup], None] | None = None,
     gate: CallGate | None = None,
+    tools_exposed: Callable[[list[str]], None] | None = None,
 ) -> Tuple[Any, TrinoClient]:
     """Assemble the server. `mcp_factory` is injectable so assembly can be tested
     without depending on an SDK version. `metrics`, when given, instruments the client;
@@ -207,7 +210,8 @@ def build_server(
     (``ContextSetup.close``). Without providers nothing is started. Every tool call, a
     plugin's included, runs through ``gate``, by default the one the configuration sets
     (``CallGate.from_config``: ``MCP_MAX_CONCURRENT_CALLS``, ``MCP_RATE_LIMIT_*``); whoever
-    must cancel the calls in flight passes their own."""
+    must cancel the calls in flight passes their own. ``tools_exposed``, when given, receives
+    the names of the tools the server exposes, a plugin's included, once they are known."""
     problems = config.problems()
     if problems:
         raise ValueError("; ".join(problems))
@@ -299,7 +303,9 @@ def build_server(
             registrar(plugin_view, client, tools)
         else:
             registrar(plugin_view, client)
-    _expose(config, mcp, plugin_view.names)
+    exposed = _expose(config, mcp, plugin_view.names)
+    if tools_exposed is not None:
+        tools_exposed(exposed)
     if context is not None:
         loop.start()
         if context_started is not None:

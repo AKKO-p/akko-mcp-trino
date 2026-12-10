@@ -43,11 +43,13 @@ log = logging.getLogger(__name__)
 
 class Drain:
     """Whether the server is stopping: once ``begin`` is called, every answer closes its
-    connection."""
+    connection. ``signalled`` says whether a signal asked the server to stop, as opposed to
+    a start that failed."""
 
     def __init__(self) -> None:
         """A server serving as usual."""
         self._closing = threading.Event()
+        self.signalled = False
 
     def begin(self) -> None:
         """From now on, every answer closes its connection."""
@@ -98,6 +100,7 @@ class _Server(uvicorn.Server):
         # A signal handler: it runs between two bytecodes of the main thread, which may be
         # writing a log line. It sets flags and starts a thread, and never logs: a write to
         # stderr from here, inside one under way, fails and could leave the stop unscheduled.
+        self._drain.signalled = True
         if sig != signal.SIGTERM or self._drain.closing():
             super().handle_exit(sig, frame)
             return

@@ -71,6 +71,8 @@ DEFAULT_AUDIT_MAX_NAMES = 200
 # What a line says it is.
 TOOL_CALL = "tool_call"
 REFUSED = "refused"
+SERVER_START = "server_start"
+SERVER_STOP = "server_stop"
 # The longest name and version of the MCP client a line keeps; the client declares them.
 MCP_CLIENT_NAME_CHARS = 64
 MCP_CLIENT_VERSION_CHARS = 32
@@ -245,6 +247,26 @@ class CallTimeout(TimeoutError):
 
 
 # The fields of the core's lines: an extension's field never takes one of them.
+# The fields of the server's start and stop lines (`akko_mcp_trino.lifecycle`), never of a call.
+LIFECYCLE_FIELDS = frozenset(
+    {
+        "version",
+        "build",
+        "python",
+        "mcp_sdk",
+        "trino_client",
+        "auth_required",
+        "trusted_proxies",
+        "extensions",
+        "tools",
+        "limits",
+        "trino",
+        "config_sha256",
+        "uptime_s",
+        "calls",
+        "last_seq",
+    }
+)
 CORE_FIELDS = frozenset(
     {
         "ts",
@@ -284,6 +306,7 @@ CORE_FIELDS = frozenset(
         "seq",
         "transport",
         "line_cut",
+        *LIFECYCLE_FIELDS,
     }
 )
 
@@ -672,7 +695,10 @@ class LoggingAudit:
     Every line ends with ``audit_version``, ``instance`` (12 hexadecimal digits drawn when the
     sink is made, one per process in the server), ``seq`` (the rank of the line, from 1) and
     ``transport``; the lines are written in the order of their ``seq``. A line past
-    ``max_bytes`` is cut (``bounded_line``)."""
+    ``max_bytes`` is cut (``bounded_line``).
+
+    ``start`` writes the ``server_start`` line, ``seq`` 0, and ``stop`` the ``server_stop``
+    line, once, whichever path stops the server first (see `akko_mcp_trino.lifecycle`)."""
 
     def __init__(
         self,
@@ -688,6 +714,9 @@ class LoggingAudit:
         self.transport = transport
         self._max_bytes = max_bytes
         self._seq = 0
+        self._calls = 0
+        self._started = time.monotonic()
+        self._stopped = False
         self._lock = threading.Lock()
 
     @property
@@ -695,16 +724,46 @@ class LoggingAudit:
         """The ``seq`` of the last line written, 0 before the first."""
         return self._seq
 
+    def _write(self, line: dict, seq: int) -> None:
+        """Stamp ``line`` with the version, the instance, ``seq`` and the transport, bound it
+        and log it; under the lock."""
+        line.update(
+            audit_version=AUDIT_VERSION, instance=self.instance, seq=seq, transport=self.transport
+        )
+        line = bounded_line(line, self._max_bytes)
+        self._log.info(_dumps(line), extra={"audit": line})
+
     def record(self, event: Any) -> None:
         """Log the event as one compact JSON line, numbered."""
         line = event.as_dict()
         with self._lock:
             self._seq += 1
-            line.update(
-                audit_version=AUDIT_VERSION,
-                instance=self.instance,
-                seq=self._seq,
-                transport=self.transport,
-            )
-            line = bounded_line(line, self._max_bytes)
-            self._log.info(_dumps(line), extra={"audit": line})
+            if line.get("event") == TOOL_CALL:
+                self._calls += 1
+            self._write(line, self._seq)
+
+    def start(self, fields: Mapping[str, Any]) -> None:
+        """Write the ``server_start`` line, ``seq`` 0, with ``fields`` (what ran, with which
+        settings); the server's uptime counts from now."""
+        with self._lock:
+            self._started = time.monotonic()
+            self._write({"ts": utc_now(), "event": SERVER_START, **fields}, 0)
+
+    def stop(self, reason: str) -> None:
+        """Write the ``server_stop`` line: ``reason``, the seconds since ``start``, the tool
+        calls answered and the ``seq`` of the last line before it. Once only: a second stop,
+        by another path, writes nothing."""
+        with self._lock:
+            if self._stopped:
+                return
+            self._stopped = True
+            last, self._seq = self._seq, self._seq + 1
+            line = {
+                "ts": utc_now(),
+                "event": SERVER_STOP,
+                "reason": reason,
+                "uptime_s": round(time.monotonic() - self._started, 3),
+                "calls": self._calls,
+                "last_seq": last,
+            }
+            self._write(line, self._seq)

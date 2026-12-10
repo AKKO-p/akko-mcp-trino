@@ -262,6 +262,42 @@ d'une extension à l'admission sont écrits avec `status` 0 avant que le serveur
 mode `oauth2`, une admission refusée sur un appel est écrite aussi. Les requêtes au port de santé
 (`/health`, `/ready`, `/metrics`) ne sont pas auditées.
 
+### Le démarrage et l'arrêt du serveur
+
+Chaque processus ouvre son audit par une ligne `server_start`, `seq` 0, au moment de servir, et
+le ferme par une ligne `server_stop`. Entre les deux viennent ses appels et ses refus, numérotés à
+partir de 1. Un auditeur y lit quelle version et quels réglages ont servi un appel (même
+`instance`), et un stockage distingue une ligne perdue de la fin d'un processus : `last_seq` est
+le `seq` de la ligne qui précède l'arrêt. Des lignes d'exemple, un serveur jwt qui a
+répondu à quatre appels et refusé une requête, arrêté par SIGTERM :
+
+```json
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
+```
+
+Redémarré avec `TRINO_MAX_ROWS=7`, le processus suivant écrit `instance` `6f18a3d2c7e0`,
+`limits.max_rows` 7 et un autre `config_sha256` (`a93e51c07d2b84f6...`).
+
+| Champ | Sens |
+|---|---|
+| `version`, `build` | la version du paquet, et le commit dont l'image est construite ; `build` est vide hors d'une image, ou quand la construction n'a pas passé `BUILD_COMMIT` |
+| `python`, `mcp_sdk`, `trino_client` | les versions de Python, du SDK MCP et du client Trino |
+| `identity_mode`, `auth_required`, `trusted_proxies` | le mode d'identité, si un token est exigé, combien de réseaux liste `MCP_TRUSTED_PROXIES` |
+| `extensions`, `tools` | les extensions chargées, les tools exposés (ceux d'un plugin compris) |
+| `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, les deux débits par minute |
+| `trino` | `address`, `catalog`, `source`, et `tls_verify` : `system`, `ca` (un bundle que nomme la configuration, jamais son chemin) ou `off` |
+| `config_sha256` | le SHA-256 d'une forme canonique de tous les réglages du cœur, triés par nom, où chaque secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, le secret client de l'échange de token, `MCP_CONTEXT_CANARY`) vaut seulement `set` ou `unset` : changer un secret le laisse, changer une limite le change. Les réglages qu'une extension ou un fournisseur de contexte lit lui-même n'y sont pas |
+| `reason` | pourquoi le serveur s'est arrêté : `signal` (SIGTERM, Ctrl+C), `stdin_closed` (l'hôte a fermé stdio), `error` (un démarrage qui a échoué, un port occupé par exemple, ou une exception) |
+| `uptime_s`, `calls`, `last_seq` | secondes depuis le démarrage, appels de tool répondus, `seq` de la ligne qui précède l'arrêt |
+
+Un processus tué net (SIGKILL, mémoire épuisée) n'écrit pas de `server_stop` : un `server_start`
+sans `server_stop` est un processus qui ne s'est pas arrêté de lui-même. Le condensé de l'image
+n'est pas connu dans le conteneur ; lisez-le sur la plateforme
+(`status.containerStatuses[].imageID` sur Kubernetes). Une image construite depuis les Dockerfiles
+de ce dépôt ne dit son commit que si la construction le passe :
+`--build-arg BUILD_COMMIT=$(git rev-parse HEAD)` ; les images publiées le font.
+
 ### L'adresse du client
 
 Sans `MCP_TRUSTED_PROXIES`, `client_ip` est l'adresse du pair de la connexion TCP, quoi que dise

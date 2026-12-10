@@ -17,6 +17,12 @@ names, types, values and order; the line is longer, and some fields are new:
   convenient; nothing changes either way.
 - **An extension's audit field** named like one of the new core fields is dropped and counted in
   `extra_dropped`, as for the fields of 0.9.0.
+- **Two new kinds of audit line.** `server_start` (`seq` 0) and `server_stop` frame the lines of
+  each process, without `request_id`. A collector that took every `mcp.audit` line for a call or
+  a refusal must read `event`.
+- **Your own image.** Built from the repository's Dockerfiles, it says its commit only if the
+  build passes it: `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`. Without it, `build` is
+  empty.
 
 ## From 0.8.7 to 0.9.0
 
