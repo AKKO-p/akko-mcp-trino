@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!-- Every decision of the plugin, written by its HDFS destination to the local file system
-     (file://), a directory the proof collects: the plugin of Ranger 2.4 ships the Hadoop
+     (file://), a directory the checks collect: the plugin of Ranger 2.4 ships the Hadoop
      libraries this destination needs. -->
 <configuration>
   <property><name>xasecure.audit.is.enabled</name><value>true</value></property>

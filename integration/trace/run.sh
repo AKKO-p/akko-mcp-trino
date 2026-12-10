@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The live proof of the traceability of 0.10.0: integration/compose.yaml with
-# integration/trace/compose.yaml, the servers the proof needs, the calls of check.py, what
+# The integration checks of the traceability of 0.10.0: integration/compose.yaml with
+# integration/trace/compose.yaml, the servers the checks need, the calls of check.py, what
 # Trino kept of them (its HTTP and MySQL event listeners), then, in a second phase, a call
 # through each Ranger plugin of Trino; the lines and records judged by verify.py, then a search
 # of every output for a token, the password of the run and the canaries. Everything it

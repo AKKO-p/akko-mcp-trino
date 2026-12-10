@@ -1,4 +1,4 @@
-"""The receiver of Trino's HTTP event listener in the proof: every event it is sent is
+"""The receiver of Trino's HTTP event listener in the checks: every event it is sent is
 appended, one JSON object per line, to /out/trino-http-events.jsonl.
 
     python receiver.py

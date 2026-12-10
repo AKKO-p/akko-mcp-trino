@@ -1,4 +1,4 @@
-"""The calls of the traceability proof, inside the compose network. Run by run.sh.
+"""The calls of the traceability checks, inside the compose network. Run by run.sh.
 
 Each step sends its calls with a request id of its own (``X-Request-Id: trace-<step>-...``),
 so that verify.py finds their lines in the servers' logs, and writes what it sent to
@@ -40,7 +40,7 @@ SERVERS = {
     "ranger24": "http://mcp-ranger24:3000/mcp",
 }
 SENT: dict[str, dict] = {}
-# PR 4: the trace the client says it belongs to, and what must never reach a line with it.
+# The trace context the client says a call belongs to, and what must never reach a line with it.
 CLIENT_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 CLIENT_SPAN = "00f067aa0ba902b7"
 GATEWAY_TRACE = "0af7651916cd43dd8448eb211c80319c"
@@ -191,36 +191,35 @@ def invalid_count(server: str) -> float:
 
 
 def step_trace_context() -> None:
-    """PR 4: the client's traceparent in _meta, a gateway's header from a trusted proxy only,
-    an invalid value ignored and counted."""
+    """The trace context: the client's traceparent in _meta, a gateway's header from a trusted
+    proxy only, an invalid value ignored and counted."""
     alice = token("alice")
     gateway = {"traceparent": f"00-{GATEWAY_TRACE}-{GATEWAY_SPAN}-01"}
     before = invalid_count("mcp-jwt")
     runs = [
-        ("trace-pr4-meta", "jwt", client_meta(), {}),
-        ("trace-pr4-header-untrusted", "jwt", None, gateway),
-        ("trace-pr4-edge", "edge", None, gateway),
-        ("trace-pr4-meta-over-edge", "edge", client_meta(), gateway),
-        ("trace-pr4-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),
-        ("trace-pr4-none", "jwt", None, {}),
+        ("trace-context-meta", "jwt", client_meta(), {}),
+        ("trace-context-header-untrusted", "jwt", None, gateway),
+        ("trace-context-edge", "edge", None, gateway),
+        ("trace-context-meta-over-edge", "edge", client_meta(), gateway),
+        ("trace-context-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),
+        ("trace-context-none", "jwt", None, {}),
     ]
     for rid, server, meta, headers in runs:
         SENT[rid] = {
             "server": server,
             **anyio.run(traced_call, SERVERS[server], rid, alice, meta, headers),
         }
-    SENT["trace-pr4-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
+    SENT["trace-context-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
 
 
 def step_trino_receives() -> None:
-    """PR 3: what Trino keeps of each query, by default (jwt, and service mode behind a token,
-    where the client info names the caller), with the client's trace, and with everything
-    off."""
+    """What Trino keeps of each query, by default (jwt, and service mode behind a token, where
+    the client info names the caller), with the client's trace, and with everything off."""
     alice = token("alice")
     runs = [
-        ("trace-pr3-jwt", "jwt", client_meta()),
-        ("trace-pr3-service-token", "service-token", None),
-        ("trace-pr3-quiet", "quiet", None),
+        ("trace-trino-jwt", "jwt", client_meta()),
+        ("trace-trino-service-token", "service-token", None),
+        ("trace-trino-quiet", "quiet", None),
     ]
     for rid, server, meta in runs:
         SENT[rid] = {
@@ -230,9 +229,9 @@ def step_trino_receives() -> None:
 
 
 def step_ranger() -> None:
-    """PR 3, the Ranger phase: one call through each Ranger plugin, the comment on."""
+    """The Ranger phase: one call through each Ranger plugin, the comment on."""
     alice = token("alice")
-    for rid, server in (("trace-pr3-ranger", "ranger"), ("trace-pr3-ranger24", "ranger24")):
+    for rid, server in (("trace-trino-ranger", "ranger"), ("trace-trino-ranger24", "ranger24")):
         SENT[rid] = {
             "server": server,
             **anyio.run(traced_call, SERVERS[server], rid, alice, None, {}),
@@ -240,7 +239,7 @@ def step_ranger() -> None:
 
 
 def step_line_v2() -> None:
-    """PR 1: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
+    """The call line: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
     alice = token("alice")
     runs = [
         ("jwt-2025", "jwt", alice, False),
@@ -251,13 +250,13 @@ def step_line_v2() -> None:
         ("service-2026", "service", None, True),
     ]
     for name, server, bearer, modern in runs:
-        rid = f"trace-pr1-{name}"
+        rid = f"trace-line-{name}"
         SENT[rid] = {
             "server": server,
             **anyio.run(http_calls, SERVERS[server], rid, bearer, modern),
         }
-    SENT["trace-pr1-stdio"] = {"server": "stdio", **anyio.run(stdio_calls, "trace-pr1-stdio")}
-    rid = "trace-pr1-refused"
+    SENT["trace-line-stdio"] = {"server": "stdio", **anyio.run(stdio_calls, "trace-line-stdio")}
+    rid = "trace-line-refused"
     SENT[rid] = {"server": "jwt", "status": refused(SERVERS["jwt"], rid)}
 
 

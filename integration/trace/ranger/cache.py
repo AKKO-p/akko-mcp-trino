@@ -1,7 +1,7 @@
 """Write the policy cache a Ranger plugin of Trino reads when its Ranger admin cannot be
-reached, for the proof of what each Ranger plugin keeps of a query (integration/trace).
+reached, for the checks of what each Ranger plugin keeps of a query (integration/trace).
 
-No Ranger admin runs in the proof: the plugin's admin URL is a port nothing listens on, and the
+No Ranger admin runs in the checks: the plugin's admin URL is a port nothing listens on, and the
 plugin loads its service definition and its policies from this file, as it does in production
 while its admin is down. The policies let alice, bob and mcp-service read every catalog, let
 mcp-service impersonate, and audit every decision.

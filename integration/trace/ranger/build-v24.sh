@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the Trino plugin of Apache Ranger 2.4.0 for the proof (run.sh, its Ranger phase): no
+# Build the Trino plugin of Apache Ranger 2.4.0 for the checks (run.sh, its Ranger phase): no
 # binary of it is published, so it is built from the sources of the release (plugin-trino and
 # its shim, against Trino 377) in a Maven container, the other Ranger modules taken from Maven
 # Central; then laid out as Ranger's own distribution lays it out: the shim and the class

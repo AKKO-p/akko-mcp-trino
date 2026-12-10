@@ -70,16 +70,16 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
             (instances, seqs),
         )
     expected = {
-        "trace-pr1-jwt-2025": ("jwt", "2025-11-25", "jwt", "alice", "alice", False),
-        "trace-pr1-jwt-2026": ("jwt", "2026-07-28", "jwt", "alice", "alice", False),
-        "trace-pr1-stateful-2025": ("stateful", "2025-11-25", "jwt", "alice", "alice", True),
-        "trace-pr1-impersonation-2025": (
+        "trace-line-jwt-2025": ("jwt", "2025-11-25", "jwt", "alice", "alice", False),
+        "trace-line-jwt-2026": ("jwt", "2026-07-28", "jwt", "alice", "alice", False),
+        "trace-line-stateful-2025": ("stateful", "2025-11-25", "jwt", "alice", "alice", True),
+        "trace-line-impersonation-2025": (
             "impersonation", "2025-11-25", "impersonation", "alice", "alice", False,
         ),
-        "trace-pr1-service-token-2025": (
+        "trace-line-service-token-2025": (
             "service-token", "2025-11-25", "service", "alice", "mcp-service", False,
         ),
-        "trace-pr1-service-2026": ("service", "2026-07-28", "service", "", "mcp-service", False),
+        "trace-line-service-2026": ("service", "2026-07-28", "service", "", "mcp-service", False),
     }  # fmt: skip
     for rid, (server, revision, mode, subject, trino_user, session) in expected.items():
         calls = [line for line in by_request(lines, rid) if line["event"] == "tool_call"]
@@ -151,7 +151,7 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
         ),
         calls,
     )
-    refused = by_request(lines, "trace-pr1-refused")
+    refused = by_request(lines, "trace-line-refused")
     check(
         "refused: one refused line, missing_token, 401, numbered like the calls",
         [(r["event"], r["reason"], r["status"]) for r in refused]
@@ -162,17 +162,21 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
 
 
 def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
-    """PR 4: the trace a call's line links to, and where it came from."""
+    """The trace context: the trace a call's line links to, and where it came from."""
     client = (CLIENT_TRACE, CLIENT_SPAN, "client")
     gateway = (GATEWAY_TRACE, GATEWAY_SPAN, "edge")
     none = ("", "", "")
     expected = {
-        "trace-pr4-meta": ("jwt", client, "the client's _meta"),
-        "trace-pr4-header-untrusted": ("jwt", none, "a header from a peer not trusted: ignored"),
-        "trace-pr4-edge": ("edge", gateway, "the header of a trusted proxy"),
-        "trace-pr4-meta-over-edge": ("edge", client, "_meta before the gateway's header"),
-        "trace-pr4-invalid": ("jwt", none, "an invalid traceparent: ignored"),
-        "trace-pr4-none": ("jwt", none, "no context: none made up"),
+        "trace-context-meta": ("jwt", client, "the client's _meta"),
+        "trace-context-header-untrusted": (
+            "jwt",
+            none,
+            "a header from a peer not trusted: ignored",
+        ),
+        "trace-context-edge": ("edge", gateway, "the header of a trusted proxy"),
+        "trace-context-meta-over-edge": ("edge", client, "_meta before the gateway's header"),
+        "trace-context-invalid": ("jwt", none, "an invalid traceparent: ignored"),
+        "trace-context-none": ("jwt", none, "no context: none made up"),
     }
     for rid, (server, ids, what) in expected.items():
         calls = [line for line in lines.get(server, []) if line.get("request_id") == rid]
@@ -183,7 +187,7 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
             and calls[0]["ok"] is True,
             calls,
         )
-    meta = sent["trace-pr4-meta"]["meta_sent"]
+    meta = sent["trace-context-meta"]["meta_sent"]
     check(
         "the client's injector sent traceparent, tracestate and baggage",
         {"traceparent", "tracestate", "baggage"} <= set(meta),
@@ -191,8 +195,8 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
     )
     check(
         "the invalid traceparent counted once in mcp_trino_trace_context_invalid_total",
-        sent["trace-pr4-invalid"]["invalid_counted"] == 1,
-        sent["trace-pr4-invalid"],
+        sent["trace-context-invalid"]["invalid_counted"] == 1,
+        sent["trace-context-invalid"],
     )
 
 
@@ -244,7 +248,7 @@ def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
 
 
 def trino_events() -> dict[str, list[dict]]:
-    """What Trino kept of each query of the proof, by its trace token: the HTTP event
+    """What Trino kept of each query of the checks, by its trace token: the HTTP event
     listener's completed events, and the MySQL event listener's rows."""
     kept: dict[str, list[dict]] = {"http": [], "mysql": []}
     for path, name in (("trino-http-events.jsonl", "http"), ("trino-mysql-queries.jsonl", "mysql")):
@@ -254,7 +258,7 @@ def trino_events() -> dict[str, list[dict]]:
 
 
 def http_view(event: dict) -> dict:
-    """The fields of a completed event of the HTTP listener the proof reads."""
+    """The fields of a completed event of the HTTP listener the checks read."""
     meta, context = event.get("metadata", {}), event.get("context", {})
     return {
         "query_id": meta.get("queryId"),
@@ -288,8 +292,8 @@ def mysql_view(row: dict) -> dict:
 
 
 def verify_trino_receives(lines: dict[str, list[dict]]) -> None:
-    """PR 3: Trino keeps, for each query of a call, the request_id as trace token, the client
-    info, the tags, in the resource group the tags select; nothing of it with everything off."""
+    """Trino keeps, for each query of a call, the request_id as trace token, the client info,
+    the tags, in the resource group the tags select; nothing of it with everything off."""
     kept = trino_events()
     views = {
         "http": [http_view(e) for e in kept["http"] if "metadata" in e],
@@ -298,20 +302,24 @@ def verify_trino_receives(lines: dict[str, list[dict]]) -> None:
     with open(f"{OUT}/trino-kept.json", "w") as out:
         json.dump(views, out, indent=1)
     for listener, rows in views.items():
-        check(f"pr3 {listener}: the listener kept the proof's queries", len(rows) > 0, rows[:2])
-        for rid, mode in (("trace-pr3-jwt", "jwt"), ("trace-pr3-service-token", "service")):
+        check(
+            f"trino {listener}: the listener kept the queries of the checks",
+            len(rows) > 0,
+            rows[:2],
+        )
+        for rid, mode in (("trace-trino-jwt", "jwt"), ("trace-trino-service-token", "service")):
             line = (by_request(lines, rid) or [{}])[0]
             mine = [r for r in rows if r["trace_token"] == rid]
             ids = {r["query_id"] for r in mine}
             check(
-                f"pr3 {listener} {mode}: trace token = request_id, the line's query_ids found",
+                f"trino {listener} {mode}: trace token = request_id, the line's query_ids found",
                 bool(mine) and set(line.get("query_ids", ())) <= ids,
                 (line.get("query_ids"), ids),
             )
             for r in mine:
                 info = json.loads(r["client_info"] or "{}")
                 check(
-                    f"pr3 {listener} {mode}: client info names the call",
+                    f"trino {listener} {mode}: client info names the call",
                     info.get("app") == "akko-mcp-trino"
                     and info.get("request_id") == rid
                     and info.get("tool") == "execute_query"
@@ -319,33 +327,33 @@ def verify_trino_receives(lines: dict[str, list[dict]]) -> None:
                     r["client_info"],
                 )
                 check(
-                    f"pr3 {listener} {mode}: subject in the client info in service mode only",
+                    f"trino {listener} {mode}: subject in the client info in service mode only",
                     ("subject" in info) == (mode == "service")
                     and info.get("subject", line.get("subject")) == line.get("subject"),
                     (info, line.get("subject")),
                 )
                 check(
-                    f"pr3 {listener} {mode}: tags request_id and tool, group of the tool",
+                    f"trino {listener} {mode}: tags request_id and tool, group of the tool",
                     {f"request_id={rid}", "tool=execute_query"} <= set(r["client_tags"])
                     and r["resource_group"] == "global.agents",
                     (r["client_tags"], r["resource_group"]),
                 )
                 check(
-                    f"pr3 {listener} {mode}: the statement unchanged (comment off), its digest",
+                    f"trino {listener} {mode}: the statement unchanged (comment off), its digest",
                     r["query"] == CANARY_SQL
                     and line.get("sql_sha256") == hashlib.sha256(r["query"].encode()).hexdigest(),
                     r["query"],
                 )
-        jwt = [r for r in rows if r["trace_token"] == "trace-pr3-jwt"]
+        jwt = [r for r in rows if r["trace_token"] == "trace-trino-jwt"]
         check(
-            f"pr3 {listener}: the client's trace_id in the client info",
+            f"trino {listener}: the client's trace_id in the client info",
             bool(jwt) and json.loads(jwt[0]["client_info"]).get("trace_id") == CLIENT_TRACE,
             jwt[:1],
         )
-        quiet = (by_request(lines, "trace-pr3-quiet") or [{}])[0]
+        quiet = (by_request(lines, "trace-trino-quiet") or [{}])[0]
         mine = [r for r in rows if r["query_id"] in set(quiet.get("query_ids", ()))]
         check(
-            f"pr3 {listener} off: no trace token, no client info, no tags, other group",
+            f"trino {listener} off: no trace token, no client info, no tags, other group",
             bool(mine)
             and all(
                 not r["trace_token"]
@@ -373,11 +381,11 @@ def ranger_records(path: str) -> list[dict]:
 
 
 def verify_ranger(lines: dict[str, list[dict]]) -> None:
-    """PR 3, the Ranger phase: what each plugin's audit keeps of a call, the comment on."""
+    """The Ranger phase: what each plugin's audit keeps of a call, the comment on."""
     found = {}
     for name, rid, path in (
-        ("native", "trace-pr3-ranger", "ranger-native-audit.jsonl"),
-        ("2.4", "trace-pr3-ranger24", "ranger24-audit.jsonl"),
+        ("native", "trace-trino-ranger", "ranger-native-audit.jsonl"),
+        ("2.4", "trace-trino-ranger24", "ranger24-audit.jsonl"),
     ):
         line = (by_request(lines, rid) or [{}])[0]
         records = [r for r in ranger_records(f"{OUT}/{path}") if r.get("reqUser") == "alice"]
@@ -393,9 +401,9 @@ def verify_ranger(lines: dict[str, list[dict]]) -> None:
                 q in json.dumps(r) for r in records for q in line.get("query_ids", ())
             ),
         }
-        check(f"pr3 ranger {name}: the call ran, alice's decisions audited", bool(tables), line)
+        check(f"trino ranger {name}: the call ran, alice's decisions audited", bool(tables), line)
         check(
-            f"pr3 ranger {name}: the line's digest is that of the commented text",
+            f"trino ranger {name}: the line's digest is that of the commented text",
             line.get("sql_sha256") == hashlib.sha256(f"{head} {CANARY_SQL}".encode()).hexdigest(),
             line.get("sql_sha256"),
         )

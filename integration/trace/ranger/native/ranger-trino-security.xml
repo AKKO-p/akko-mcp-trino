@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
-<!-- The proof's Ranger plugin (integration/trace): its admin is a port nothing listens on, so
-     the plugin loads its service definition and its policies from the cache the proof wrote
+<!-- The Ranger plugin of the checks (integration/trace): its admin is a port nothing listens on, so
+     the plugin loads its service definition and its policies from the cache the checks wrote
      (ranger/cache.py), as it does in production while its admin is down. -->
 <configuration>
   <property><name>ranger.plugin.trino.service.name</name><value>mcp_trace</value></property>
