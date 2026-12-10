@@ -23,7 +23,7 @@ sign() { # name, extendedKeyUsage, subjectAltName (or empty)
     -extfile "$1.ext" -out "$1.crt"
   rm -f "$1.csr" "$1.ext"
 }
-sign trino serverAuth "DNS:trino,DNS:localhost"
+sign trino serverAuth "DNS:trino,DNS:trino-ranger,DNS:trino-ranger24,DNS:localhost"
 sign keycloak serverAuth "DNS:keycloak,DNS:localhost"
 sign ldap serverAuth "DNS:ldap,DNS:localhost"
 sign mcp-service clientAuth ""

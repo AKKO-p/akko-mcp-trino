@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<!-- The proof's Ranger plugin (integration/trace): its admin is a port nothing listens on, so
+     the plugin loads its service definition and its policies from the cache the proof wrote
+     (ranger/cache.py), as it does in production while its admin is down. -->
+<configuration>
+  <property><name>ranger.plugin.trino.service.name</name><value>mcp_trace</value></property>
+  <property><name>ranger.plugin.trino.policy.source.impl</name><value>org.apache.ranger.admin.client.RangerAdminRESTClient</value></property>
+  <property><name>ranger.plugin.trino.policy.rest.url</name><value>http://127.0.0.1:9</value></property>
+  <property><name>ranger.plugin.trino.policy.cache.dir</name><value>/var/ranger-cache</value></property>
+  <property><name>ranger.plugin.trino.policy.pollIntervalMs</name><value>3600000</value></property>
+  <property><name>ranger.plugin.trino.policy.rest.client.connection.timeoutMs</name><value>1000</value></property>
+  <property><name>ranger.plugin.trino.policy.rest.client.read.timeoutMs</name><value>1000</value></property>
+</configuration>

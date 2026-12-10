@@ -620,7 +620,11 @@ def test_a_table_wider_than_the_row_cap_is_profiled_to_its_last_column(monkeypat
 
 def test_the_client_tag_is_on_the_aggregate_and_not_on_describe(monkeypatch):
     tool, seen, _ = _through_the_client(
-        monkeypatch, [("id", "bigint", "", "")], (1, 1, 1, 1, 1), profile_client_tag="agents"
+        monkeypatch,
+        [("id", "bigint", "", "")],
+        (1, 1, 1, 1, 1),
+        profile_client_tag="agents",
+        trino_client_tags="off",
     )
     _call(tool, "tpch", "tiny", "orders")
     assert [tags for _, tags in seen] == [None, ["agents"]]

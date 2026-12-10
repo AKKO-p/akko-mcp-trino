@@ -1,0 +1,15 @@
+<?xml version="1.0"?>
+<!-- Every decision of the plugin, written by its HDFS destination to the local file system
+     (file://), a directory the proof collects: the plugin of Ranger 2.4 ships the Hadoop
+     libraries this destination needs. -->
+<configuration>
+  <property><name>xasecure.audit.is.enabled</name><value>true</value></property>
+  <property><name>xasecure.audit.destination.hdfs</name><value>true</value></property>
+  <property><name>xasecure.audit.destination.hdfs.dir</name><value>file:///var/ranger-audit</value></property>
+  <property><name>xasecure.audit.destination.hdfs.subdir</name><value>trino</value></property>
+  <property><name>xasecure.audit.destination.hdfs.filename.format</name><value>trino_ranger_audit.log</value></property>
+  <property><name>xasecure.audit.destination.hdfs.file.rollover.sec</name><value>86400</value></property>
+  <property><name>xasecure.audit.destination.hdfs.batch.filespool.dir</name><value>/var/ranger-audit/spool</value></property>
+  <property><name>xasecure.audit.destination.hdfs.batch.queuetype</name><value>memory</value></property>
+  <property><name>xasecure.audit.destination.hdfs.batch.interval.ms</name><value>1000</value></property>
+</configuration>

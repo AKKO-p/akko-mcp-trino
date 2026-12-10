@@ -3,7 +3,9 @@
 [English](../en/modules.md) · **Français**
 
 Le cœur livre trois modules : `token-policy`, `fingerprint-audit` et `trino-tags`. Chacun reste
-désactivé tant que `MCP_EXTENSIONS` ne le nomme pas (séparés par des virgules). Dans le code, un
+désactivé tant que `MCP_EXTENSIONS` ne le nomme pas (séparés par des virgules). Depuis 0.10.0,
+`fingerprint-audit` et `trino-tags` sont des alias qui n'ajoutent rien : le cœur écrit les champs
+de l'un et envoie les étiquettes de l'autre. Dans le code, un
 module est une extension (`akko_mcp_trino.extensions.Extension`), chargée comme toute autre.
 
 L'ordre dans `MCP_EXTENSIONS` compte quand deux modules ou extensions touchent la même chose :
@@ -84,14 +86,25 @@ fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line
 
 ## trino-tags
 
+Depuis 0.10.0, ce module est un alias qui n'ajoute rien : le cœur étiquette lui-même chaque requête
+d'un appel, par défaut (`TRINO_CLIENT_TAGS=on`), avec les mêmes étiquettes, et un sélecteur sur
+elles continue de correspondre. Le nom reste accepté dans `MCP_EXTENSIONS`, et `--check` dit qu'il
+ne fait rien :
+
+```text
+trino-tags: an alias since 0.10.0, it adds nothing: the core tags every query with request_id=<id> and tool=<tool> (TRINO_CLIENT_TAGS)
+```
+
 Chaque requête d'un appel porte deux étiquettes client (`X-Trino-Client-Tags`), chacune seulement
 quand elle est connue : `request_id=<id>`, l'identifiant de requête envoyé par la passerelle placée
 devant le serveur, ou créé par le serveur, et `tool=<tool>`. Trino les garde avec la requête : son
 historique, ses groupes de ressources et un moteur de policies qui les enregistre voient quel appel
 du serveur l'a envoyée.
+[Ce que reçoit Trino](operations.md#ce-que-reçoit-trino) dit le reste : trace token, client info et
+commentaire.
 
-Le cœur ne garde un identifiant de requête reçu que s'il est un identifiant simple, et le module ne
-garde un nom de tool que s'il en est un aussi, sinon `tool=other`. Aucune virgule ni aucun `=` ne
+Le cœur ne garde un identifiant de requête reçu que s'il est un identifiant simple, et ne garde un
+nom de tool que s'il en est un aussi, sinon `tool=other`. Aucune virgule ni aucun `=` ne
 peut donc ajouter une étiquette. L'étiquette du filtre de visibilité (`mcp-gate`) et celle du
 profil (`mcp-profile`) s'y ajoutent.
 

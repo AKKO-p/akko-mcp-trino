@@ -35,6 +35,9 @@ SERVERS = {
     "service-token": "http://mcp-service-token:3000/mcp",
     "service": "http://mcp-service:3000/mcp",
     "edge": "http://mcp-edge:3000/mcp",
+    "quiet": "http://mcp-quiet:3000/mcp",
+    "ranger": "http://mcp-ranger:3000/mcp",
+    "ranger24": "http://mcp-ranger24:3000/mcp",
 }
 SENT: dict[str, dict] = {}
 # PR 4: the trace the client says it belongs to, and what must never reach a line with it.
@@ -209,6 +212,33 @@ def step_trace_context() -> None:
     SENT["trace-pr4-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
 
 
+def step_trino_receives() -> None:
+    """PR 3: what Trino keeps of each query, by default (jwt, and service mode behind a token,
+    where the client info names the caller), with the client's trace, and with everything
+    off."""
+    alice = token("alice")
+    runs = [
+        ("trace-pr3-jwt", "jwt", client_meta()),
+        ("trace-pr3-service-token", "service-token", None),
+        ("trace-pr3-quiet", "quiet", None),
+    ]
+    for rid, server, meta in runs:
+        SENT[rid] = {
+            "server": server,
+            **anyio.run(traced_call, SERVERS[server], rid, alice, meta, {}),
+        }
+
+
+def step_ranger() -> None:
+    """PR 3, the Ranger phase: one call through each Ranger plugin, the comment on."""
+    alice = token("alice")
+    for rid, server in (("trace-pr3-ranger", "ranger"), ("trace-pr3-ranger24", "ranger24")):
+        SENT[rid] = {
+            "server": server,
+            **anyio.run(traced_call, SERVERS[server], rid, alice, None, {}),
+        }
+
+
 def step_line_v2() -> None:
     """PR 1: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
     alice = token("alice")
@@ -264,14 +294,23 @@ def step_perf() -> None:
         json.dump(result, out)
 
 
-STEPS = {"line-v2": step_line_v2, "trace-context": step_trace_context, "perf": step_perf}
+STEPS = {
+    "line-v2": step_line_v2,
+    "trace-context": step_trace_context,
+    "trino-receives": step_trino_receives,
+    "ranger": step_ranger,
+    "perf": step_perf,
+}
 
 
 def main() -> int:
     wanted = os.environ.get("TRACE_STEPS", "all")
     for name, step in STEPS.items():
-        if (wanted == "all" and name != "perf") or name in wanted.split(","):
+        if (wanted == "all" and name not in ("perf", "ranger")) or name in wanted.split(","):
             step()
+    # The Ranger phase runs after the first: its calls are added to those already sent.
+    if os.path.exists(f"{OUT}/sent.json") and "ranger" in wanted.split(","):
+        SENT.update({**json.load(open(f"{OUT}/sent.json")), **SENT})
     with open(f"{OUT}/sent.json", "w") as out:
         json.dump(SENT, out, indent=2, sort_keys=True)
     print(json.dumps(SENT, indent=2, sort_keys=True))

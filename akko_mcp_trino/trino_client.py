@@ -46,7 +46,9 @@ and never answers costs the budget, not three times ``TRINO_REQUEST_TIMEOUT_SECO
 
 The statements of the filter by Trino's rights carry the client tag ``mcp-gate``
 (`GATE_TAG`, by `gate_runner`), on top of an extension's tags, so that Trino's
-history and its access decisions tell them from the agent's own queries.
+history and its access decisions tell them from the agent's own queries. Every query of a
+call also tells Trino which call it runs for (`akko_mcp_trino.trino_call`): the trace token,
+the client info, the tags ``request_id=`` and ``tool=``, and, when asked, a comment.
 """
 
 from __future__ import annotations
@@ -67,10 +69,11 @@ import trino.auth
 import trino.constants
 from urllib3.exceptions import InsecureRequestWarning
 
-from .audit import ToolCall, current_call, note, time_allowed
+from .audit import ToolCall, current_call, note, sql_digest, time_allowed
 from .config import Config
 from .identity import current_bearer
 from .token_exchange import TokenExchange
+from .trino_call import call_headers, call_tags, commented
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .extensions import Extension
@@ -546,7 +549,11 @@ class TrinoClient:
             request_timeout = min(request_timeout, budget)
             attempts = max(1, min(_ATTEMPTS, int(budget // request_timeout)))
         trino_user, auth = connection if connection is not None else self._identity.connection(user)
-        tags = (self._tags() if self._tags is not None else []) + list(_query_tags.get())
+        tags = (
+            call_tags(cfg)
+            + (self._tags() if self._tags is not None else [])
+            + list(_query_tags.get())
+        )
         return trino.dbapi.connect(
             host=cfg.trino_host,
             port=cfg.trino_port,
@@ -559,6 +566,7 @@ class TrinoClient:
             max_attempts=attempts,
             source=cfg.trino_source or cfg.server_name,
             client_tags=tags or None,
+            http_headers=call_headers(cfg),
         ), trino_user
 
     def _time_budget(self, timeout: float = 0.0) -> tuple[float, Optional[ToolCall]]:
@@ -685,9 +693,13 @@ class TrinoClient:
             raise QueryCancelled("the query was cancelled before it started")
         budget, call = self._time_budget(timeout)
         conn, sent = self._connect(user, connection, budget)
+        text = commented(self._config, sql)
+        # The statement the tool noted for the caller is now the text sent, comment included.
+        if text != sql and running is not None and running.sql_sha256 == sql_digest(sql):
+            note(sql=text)
         cursor = conn.cursor()
         try:
-            rows = self._fetch(cursor, sql, params, limit + 1, budget, call, cancel, stopping)
+            rows = self._fetch(cursor, text, params, limit + 1, budget, call, cancel, stopping)
         finally:
             # The call's record keeps the id Trino gave the query, failed or not, and the
             # user Trino saw: the one sent, or, when none was (oauth2), the one it named.

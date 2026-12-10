@@ -243,6 +243,174 @@ def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
         )
 
 
+def trino_events() -> dict[str, list[dict]]:
+    """What Trino kept of each query of the proof, by its trace token: the HTTP event
+    listener's completed events, and the MySQL event listener's rows."""
+    kept: dict[str, list[dict]] = {"http": [], "mysql": []}
+    for path, name in (("trino-http-events.jsonl", "http"), ("trino-mysql-queries.jsonl", "mysql")):
+        if os.path.exists(f"{OUT}/{path}"):
+            kept[name] = [json.loads(text) for text in open(f"{OUT}/{path}") if text.strip()]
+    return kept
+
+
+def http_view(event: dict) -> dict:
+    """The fields of a completed event of the HTTP listener the proof reads."""
+    meta, context = event.get("metadata", {}), event.get("context", {})
+    return {
+        "query_id": meta.get("queryId"),
+        "query": meta.get("query"),
+        "state": meta.get("queryState"),
+        "user": context.get("user"),
+        "trace_token": context.get("traceToken") or "",
+        "client_info": context.get("clientInfo") or "",
+        "client_tags": sorted(context.get("clientTags") or []),
+        "resource_group": ".".join(context.get("resourceGroupId") or []),
+    }
+
+
+def mysql_view(row: dict) -> dict:
+    """The same fields, from a row of the MySQL listener."""
+    group = row.get("resource_group_id") or ""
+    try:
+        group = ".".join(json.loads(group))
+    except ValueError:
+        pass
+    return {
+        "query_id": row.get("query_id"),
+        "query": row.get("query"),
+        "state": row.get("query_state"),
+        "user": row.get("user"),
+        "trace_token": row.get("trace_token") or "",
+        "client_info": row.get("client_info") or "",
+        "client_tags": sorted(json.loads(row.get("client_tags_json") or "[]")),
+        "resource_group": group,
+    }
+
+
+def verify_trino_receives(lines: dict[str, list[dict]]) -> None:
+    """PR 3: Trino keeps, for each query of a call, the request_id as trace token, the client
+    info, the tags, in the resource group the tags select; nothing of it with everything off."""
+    kept = trino_events()
+    views = {
+        "http": [http_view(e) for e in kept["http"] if "metadata" in e],
+        "mysql": [mysql_view(r) for r in kept["mysql"]],
+    }
+    with open(f"{OUT}/trino-kept.json", "w") as out:
+        json.dump(views, out, indent=1)
+    for listener, rows in views.items():
+        check(f"pr3 {listener}: the listener kept the proof's queries", len(rows) > 0, rows[:2])
+        for rid, mode in (("trace-pr3-jwt", "jwt"), ("trace-pr3-service-token", "service")):
+            line = (by_request(lines, rid) or [{}])[0]
+            mine = [r for r in rows if r["trace_token"] == rid]
+            ids = {r["query_id"] for r in mine}
+            check(
+                f"pr3 {listener} {mode}: trace token = request_id, the line's query_ids found",
+                bool(mine) and set(line.get("query_ids", ())) <= ids,
+                (line.get("query_ids"), ids),
+            )
+            for r in mine:
+                info = json.loads(r["client_info"] or "{}")
+                check(
+                    f"pr3 {listener} {mode}: client info names the call",
+                    info.get("app") == "akko-mcp-trino"
+                    and info.get("request_id") == rid
+                    and info.get("tool") == "execute_query"
+                    and len(r["client_info"].encode()) <= 1024,
+                    r["client_info"],
+                )
+                check(
+                    f"pr3 {listener} {mode}: subject in the client info in service mode only",
+                    ("subject" in info) == (mode == "service")
+                    and info.get("subject", line.get("subject")) == line.get("subject"),
+                    (info, line.get("subject")),
+                )
+                check(
+                    f"pr3 {listener} {mode}: tags request_id and tool, group of the tool",
+                    {f"request_id={rid}", "tool=execute_query"} <= set(r["client_tags"])
+                    and r["resource_group"] == "global.agents",
+                    (r["client_tags"], r["resource_group"]),
+                )
+                check(
+                    f"pr3 {listener} {mode}: the statement unchanged (comment off), its digest",
+                    r["query"] == CANARY_SQL
+                    and line.get("sql_sha256") == hashlib.sha256(r["query"].encode()).hexdigest(),
+                    r["query"],
+                )
+        jwt = [r for r in rows if r["trace_token"] == "trace-pr3-jwt"]
+        check(
+            f"pr3 {listener}: the client's trace_id in the client info",
+            bool(jwt) and json.loads(jwt[0]["client_info"]).get("trace_id") == CLIENT_TRACE,
+            jwt[:1],
+        )
+        quiet = (by_request(lines, "trace-pr3-quiet") or [{}])[0]
+        mine = [r for r in rows if r["query_id"] in set(quiet.get("query_ids", ()))]
+        check(
+            f"pr3 {listener} off: no trace token, no client info, no tags, other group",
+            bool(mine)
+            and all(
+                not r["trace_token"]
+                and not r["client_info"]
+                and not r["client_tags"]
+                and r["resource_group"] == "global.other"
+                for r in mine
+            ),
+            mine,
+        )
+
+
+def ranger_records(path: str) -> list[dict]:
+    """The audit records of a Ranger plugin: one JSON object per line, wherever it starts."""
+    records = []
+    if os.path.exists(path):
+        for text in open(path, encoding="utf-8", errors="replace"):
+            start = text.find("{")
+            if start >= 0:
+                try:
+                    records.append(json.loads(text[start:]))
+                except ValueError:
+                    pass
+    return records
+
+
+def verify_ranger(lines: dict[str, list[dict]]) -> None:
+    """PR 3, the Ranger phase: what each plugin's audit keeps of a call, the comment on."""
+    found = {}
+    for name, rid, path in (
+        ("native", "trace-pr3-ranger", "ranger-native-audit.jsonl"),
+        ("2.4", "trace-pr3-ranger24", "ranger24-audit.jsonl"),
+    ):
+        line = (by_request(lines, rid) or [{}])[0]
+        records = [r for r in ranger_records(f"{OUT}/{path}") if r.get("reqUser") == "alice"]
+        comment = f"request_id='{rid}'"
+        head = f"/* akko-mcp-trino request_id='{rid}' tool='execute_query' */"
+        tables = [r for r in records if "nation" in str(r.get("resource", ""))]
+        found[name] = {
+            "records": len(records),
+            "keys": sorted({k for r in records for k in r}),
+            "table_record": tables[0] if tables else None,
+            "comment_in_reqData": any(comment in str(r.get("reqData", "")) for r in records),
+            "query_id_in_record": any(
+                q in json.dumps(r) for r in records for q in line.get("query_ids", ())
+            ),
+        }
+        check(f"pr3 ranger {name}: the call ran, alice's decisions audited", bool(tables), line)
+        check(
+            f"pr3 ranger {name}: the line's digest is that of the commented text",
+            line.get("sql_sha256") == hashlib.sha256(f"{head} {CANARY_SQL}".encode()).hexdigest(),
+            line.get("sql_sha256"),
+        )
+    with open(f"{OUT}/ranger-found.json", "w") as out:
+        json.dump(found, out, indent=1)
+    for name, seen in found.items():
+        record = seen["table_record"] or {}
+        print(
+            f"  ranger {name}: {seen['records']} records of alice; fields {seen['keys']}; "
+            f"comment in reqData: {seen['comment_in_reqData']}; "
+            f"query id in a record: {seen['query_id_in_record']}; "
+            f"cliType {record.get('cliType')!r}, cliIP {record.get('cliIP')!r}"
+        )
+
+
 def main() -> int:
     lines = audit_lines()
     sent = json.load(open(f"{OUT}/sent.json"))
@@ -253,6 +421,10 @@ def main() -> int:
         verify_line_v2(lines, sent)
     if steps == "all" or "trace-context" in steps:
         verify_trace_context(lines, sent)
+    if steps == "all" or "trino-receives" in steps:
+        verify_trino_receives(lines)
+    if steps == "all" or "ranger" in steps:
+        verify_ranger(lines)
     if steps == "all" or "lifecycle" in steps:
         verify_lifecycle(lines)
     if "perf" in steps:

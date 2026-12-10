@@ -1,6 +1,7 @@
 """akko_mcp_trino.trino_client with a mocked connection: no real Trino involved."""
 
 import logging
+from dataclasses import replace
 from unittest.mock import Mock
 
 import pytest
@@ -636,14 +637,14 @@ def test_every_query_names_the_server_as_source_and_carries_the_tags_it_is_given
     rid = set_current_request_id("edge-42")
     _, token = bind_call("execute_query")
     try:
-        _client(_CFG, tags=lambda: ["tool=execute_query"]).query("SELECT 1", user="carol")
-        assert seen["client_tags"] == ["tool=execute_query"]
-        _client(_CFG).query("SELECT 1", user="carol")
+        _client(_CFG, tags=lambda: ["origin=x"]).query("SELECT 1", user="carol")
+        assert seen["client_tags"] == ["request_id=edge-42", "tool=execute_query", "origin=x"]
+        _client(replace(_CFG, trino_client_tags="off")).query("SELECT 1", user="carol")
     finally:
         reset_call(token)
         reset_current_request_id(rid)
     assert seen["source"] == "x", "the source defaults to the server name"
-    assert seen["client_tags"] is None, "the core alone sends no client tag"
+    assert seen["client_tags"] is None, "TRINO_CLIENT_TAGS=off sends no tag of a call"
 
 
 def test_every_gate_statement_carries_the_mcp_gate_tag(monkeypatch):
