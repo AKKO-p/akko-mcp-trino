@@ -107,6 +107,7 @@ from .execution import LATE, CallGate, Refusal, default_gate
 from .identity import current_principal, current_subject
 from .parse_pool import ParsePool, ParseRefused, shared_pool
 from .search import search
+from .spans import call_ended
 from .sql_guard import (
     JDBC_COLUMNS,
     TABLE_COMMENTS,
@@ -292,6 +293,7 @@ class _Call:
             self.ok, self.error = False, CANCELLED
         elif exc is not None:
             self.ok, self.error = False, error_code(exc)
+        call_ended(current_request_id() or "", self.refused or self.error)
         try:
             if self._audit is not None:
                 self._audit.record(self._event())

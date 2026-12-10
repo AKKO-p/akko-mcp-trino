@@ -38,6 +38,12 @@ names, types, values and order; the line is longer, and some fields are new:
 - **A handler of your own on the root logger**, in a product that embeds the server and calls
   `configure_logging`, no longer receives the audit lines: `mcp.audit` has its own handler and
   does not propagate. Add yours to `mcp.audit`.
+- **The MCP SDK's spans.** A platform that installs an OpenTelemetry SDK next to the server (an
+  auto-instrumentation agent) no longer receives a span a message from the MCP SDK: the server
+  removes the SDK's span middleware. `MCP_OTEL=on`, with the `otel` extra, sends the server's own
+  spans instead, without the messages the SDK's carried. The published image does not carry the
+  extra: install it in an image of your own.
+- **`server_start`** has an `otel` field (`off` or `on`), before `config_sha256`.
 - **Your own image.** Built from the repository's Dockerfiles, it says its commit only if the
   build passes it: `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`. Without it, `build` is
   empty.

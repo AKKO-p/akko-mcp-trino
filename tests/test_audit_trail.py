@@ -964,8 +964,10 @@ def _python(code: str, **env: str) -> subprocess.CompletedProcess:
 
 
 def test_the_server_starts_when_the_environment_names_a_tracer_provider_it_lacks():
-    """Without the guard, the MCP SDK's first import raises (proven by the second run)."""
-    variable = {"OTEL_PYTHON_TRACER_PROVIDER": "sdk_tracer_provider"}
+    """Without the guard, the MCP SDK's first import raises (proven by the second run). The
+    name is one no package provides, the OpenTelemetry SDK's own included, which the tests
+    install with the otel extra."""
+    variable = {"OTEL_PYTHON_TRACER_PROVIDER": "no_such_tracer_provider"}
     served = _python(
         "import akko_mcp_trino, akko_mcp_trino.server, os;"
         "print(akko_mcp_trino.OTEL_DROPPED, 'OTEL_PYTHON_TRACER_PROVIDER' in os.environ)",

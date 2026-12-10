@@ -275,6 +275,12 @@
         }
       }
     },
+    "otel": {
+      "enum": [
+        "off",
+        "on"
+      ]
+    },
     "config_sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
@@ -381,6 +387,7 @@
           "tools",
           "limits",
           "trino",
+          "otel",
           "config_sha256"
         ],
         "properties": {

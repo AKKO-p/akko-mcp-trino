@@ -286,7 +286,7 @@ the line before the stop. Example lines, a jwt server that answered four calls a
 request, stopped by SIGTERM:
 
 ```json
-{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
 {"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
 ```
 
@@ -301,6 +301,7 @@ Started again with `TRINO_MAX_ROWS=7`, the next process writes `instance` `6f18a
 | `extensions`, `tools` | the extensions loaded, the tools exposed (a plugin's included) |
 | `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, the two rates per minute |
 | `trino` | `address`, `catalog`, `source`, and `tls_verify`: `system`, `ca` (a bundle the configuration names, never its path) or `off` |
+| `otel` | `off` or `on`: whether the server sends its own OpenTelemetry spans (`MCP_OTEL`, see [OpenTelemetry](#opentelemetry)) |
 | `config_sha256` | the SHA-256 of a canonical form of every setting of the core, sorted by name, in which every secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, the token exchange's client secret, `MCP_CONTEXT_CANARY`) is only `set` or `unset`: changing a secret leaves it, changing a limit changes it. The settings an extension or a context provider reads on its own are not in it |
 | `reason` | why the server stopped: `signal` (SIGTERM, Ctrl+C), `stdin_closed` (the host closed stdio), `error` (a start that failed, such as a port in use, or an exception) |
 | `uptime_s`, `calls`, `last_seq` | seconds since the start, tool calls answered, `seq` of the line before the stop |
@@ -432,7 +433,7 @@ audit line say who called.
 | `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id` |
 | identity | `service`, announced at start | `jwt` or `impersonation`, the door strict; `service` only for a named technical account |
 | health port | none (stdio) | `networkPolicy.enabled: true`, `/metrics` open to Prometheus only |
-| OpenTelemetry | none | none, or an SDK the platform installs on purpose (see below) |
+| OpenTelemetry | `MCP_OTEL=off` | `off`, or `on` with the `otel` extra and the platform's collector (see [OpenTelemetry](#opentelemetry)) |
 
 In the chart, the production profile reads:
 
@@ -445,26 +446,58 @@ networkPolicy:
   enabled: true
 ```
 
-### Telemetry and OpenTelemetry
+### Telemetry
 
 The server sends nothing to its publisher nor to any third party: it talks to Trino, to the
-identity provider (JWKS, token exchange) and to the context providers it is configured with,
-nothing else.
+identity provider (JWKS, token exchange) and to the context providers it is configured with, and,
+with `MCP_OTEL=on` only, to the OpenTelemetry exporter its operator sets. Nothing else.
 
-The MCP SDK it is built on wraps every message it receives in an OpenTelemetry span, through the
-`opentelemetry-api` package alone. Without an OpenTelemetry SDK installed in the environment, the
-API does nothing and no span leaves the process: this is the image as published. When the
-platform installs and configures an SDK (an auto-instrumentation agent and its `OTEL_*`
-variables), these spans go to the exporter it configures. They carry `mcp.method.name`,
-`mcp.protocol.version`, `jsonrpc.request.id`, and for a tool call `gen_ai.operation.name`
-(`execute_tool`) and `gen_ai.tool.name`; no SQL and no token. An exception the SDK does not
-expect puts its message in the span's status, which the audit never does: install an SDK only
-where those messages may go. An instrumentation of the HTTP client libraries, if the platform
-adds one, also traces the requests to Trino.
+### OpenTelemetry
+
+`MCP_OTEL` decides whether the server sends spans. It is `off` by default.
+
+- **`off`**: no span leaves the server. The MCP SDK wraps every message in a span of its own,
+  whose status carries the message of an unexpected exception: the server removes it, so that
+  nothing is sent even where the platform installs and configures an OpenTelemetry SDK. The
+  audit line still reads the client's trace context (`trace_id`, `parent_span_id`, see
+  [A tool call](#a-tool-call)). An auto-instrumentation agent that the platform adds instruments
+  the libraries on its own, the HTTP client that talks to Trino included: that is its choice,
+  not the server's.
+- **`on`**: the server sends its own spans. It needs the `otel` extra
+  (`pip install 'akko-mcp-trino[otel]'`: the OpenTelemetry SDK and its OTLP/HTTP exporter, no
+  gRPC). The published image does not carry it: build an image of your own on top of it that
+  installs the extra. Without it, the server refuses to start and `--check` says why. The
+  standard variables set the exporter and the sampling: `OTEL_EXPORTER_OTLP_ENDPOINT` (or
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME`
+  (`akko-mcp-trino` by default), `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER` and
+  `OTEL_TRACES_SAMPLER_ARG`. When the platform has already installed an SDK tracer provider, the
+  server uses it. The spans leave in batches, from a bounded queue, and the last ones are sent
+  when the server stops.
+
+The spans, with `on`:
+
+| Span | Kind | Attributes |
+|---|---|---|
+| `{mcp.method.name} {tool}` for a tool call (`tools/call execute_query`), `{mcp.method.name}` otherwise | `SERVER` | `mcp.method.name`, `mcp.protocol.version`, `jsonrpc.request.id`, `gen_ai.operation.name` (`execute_tool`), `gen_ai.tool.name`, `network.transport` (`tcp`, or `pipe` over stdio), `mcp.session.id` (the first 16 hexadecimal digits of the SHA-256 of the session id, as in the audit, never the id), `akko.mcp_trino.request_id`, `akko.mcp_trino.identity_mode`; on a failure, `error.type` (the audit's error code) and, for a JSON-RPC error, `rpc.response.status_code` |
+| `{db.operation.name} {db.collection.name}` when the statement names one table (`SELECT tpch.tiny.nation`), `{db.operation.name}` otherwise | `CLIENT`, one for each Trino query of a tool call | `db.system.name` (`trino`), `db.namespace` (the catalog), `db.operation.name`, `db.collection.name`, `server.address`, `server.port`, `db.response.returned_rows`, `trino.query_id` (the name Trino gives its own spans), and on a failure `error.type`, the name of Trino's error (`PERMISSION_DENIED`) |
+
+The SERVER span's parent is the trace the request belongs to: the client's `traceparent` in
+`_meta`, or the header of a trusted proxy, as the audit reads it. With a sampler that follows
+the parent (`parentbased_*`), a request that carries a trace context is sampled. The CLIENT span
+sends Trino a `traceparent` of its own, the server's, never the client's: a Trino that traces
+(`tracing.enabled=true`) to the same collector puts its `query` span under it, and the trace
+reads from the agent to the query. The client's `tracestate` and `baggage` are never sent.
+
+A span never carries a message: its status is `ERROR` without a description, and no exception
+event is recorded. It never carries the SQL (`db.query.text`), the arguments or the result of a
+tool (`gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`), the subject, the client id or the
+client's address: a trace backend is rarely kept like a SIEM. `akko.mcp_trino.request_id` joins
+a span to the audit line, which has them. No metric goes through OpenTelemetry: Prometheus reads
+`/metrics`, and an OpenTelemetry Collector can scrape it.
 
 `OTEL_PYTHON_TRACER_PROVIDER` naming a provider that no installed package provides (a platform
-that sets the OpenTelemetry variables on every pod) would stop the SDK at its first import. The
-server drops that variable before, says so at start and in `--check`, and emits no span.
+that sets the OpenTelemetry variables on every pod) would stop the MCP SDK at its first import.
+The server drops that variable before, says so at start and in `--check`, and goes on.
 
 ## Health and metrics
 

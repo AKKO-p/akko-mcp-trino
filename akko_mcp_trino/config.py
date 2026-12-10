@@ -48,6 +48,8 @@ LOG_FORMATS = ("text", "json")
 # The levels of the server's technical log (MCP_LOG_LEVEL) and of the MCP SDK's loggers
 # (MCP_SDK_LOG_LEVEL); the audit is written whatever the level.
 LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
+# MCP_OTEL: whether the server sends OpenTelemetry spans, its own only (see otel.py).
+OTEL_MODES = ("off", "on")
 # What each query tells Trino of the call it runs for (since 0.10.0): the trace token, the
 # client info, the client tags, a comment before the statement.
 TRACE_TOKEN_VALUES = ("request_id", "off")
@@ -439,6 +441,10 @@ class Config:
     # requests themselves. The audit does not depend on either.
     log_level: str = "INFO"
     sdk_log_level: str = "WARNING"
+    # `MCP_OTEL`: `on` sends the server's own spans (one a request, one a Trino query) to the
+    # OpenTelemetry exporter the `OTEL_*` variables set, with the `otel` extra; `off`, the
+    # default, sends none, even where the environment installs an OpenTelemetry SDK.
+    otel: str = "off"
     # The proxies whose X-Forwarded-For the server reads for the client's address in the
     # audit (comma-separated CIDR or addresses); none by default: the peer's address.
     trusted_proxies: str = ""
@@ -691,6 +697,8 @@ class Config:
         ):
             if level not in LOG_LEVELS:
                 found.append(f"{setting}={level!r}: expected one of {', '.join(LOG_LEVELS)}")
+        if self.otel not in OTEL_MODES:
+            found.append(f"MCP_OTEL={self.otel!r}: expected one of {', '.join(OTEL_MODES)}")
         try:
             proxy_networks(self.trusted_proxies)
         except ValueError as exc:
@@ -1165,6 +1173,7 @@ class Config:
             log_format=os.environ.get("MCP_LOG_FORMAT", "text").strip().lower(),
             log_level=os.environ.get("MCP_LOG_LEVEL", "INFO").strip().upper(),
             sdk_log_level=os.environ.get("MCP_SDK_LOG_LEVEL", "WARNING").strip().upper(),
+            otel=os.environ.get("MCP_OTEL", "off").strip().lower(),
             trusted_proxies=os.environ.get("MCP_TRUSTED_PROXIES", ""),
             describe_schema_tables=int(
                 os.environ.get("MCP_DESCRIBE_SCHEMA_TABLES", str(DEFAULT_DESCRIBE_SCHEMA_TABLES))
