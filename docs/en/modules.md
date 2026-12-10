@@ -65,8 +65,8 @@ The protected resource metadata names the scope:
 Here are the claims, by identity provider:
 
 - Keycloak: the defaults (`MCP_JWT_CLIENT_CLAIMS=azp,client_id`, `MCP_JWT_SCOPE_CLAIMS=scope`), tested by the integration suite.
-- Entra ID: `MCP_JWT_SCOPE_CLAIMS=scp`; the client is in `azp` or `appid` depending on the token version, so check one of your tokens. Not tested live.
-- Okta: `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Not tested live.
+- Entra ID: `MCP_JWT_SCOPE_CLAIMS=scp`; the client is in `azp` or `appid` depending on the token version, so check one of your tokens. Not covered by the integration suite.
+- Okta: `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Not covered by the integration suite.
 
 ## fingerprint-audit
 
@@ -87,27 +87,27 @@ extension adds to the line never overwrites one of these: it is dropped and coun
 `extra_dropped`. The server wraps the audit in the order of `MCP_EXTENSIONS`, each wrapper around
 the one before, so name `fingerprint-audit` before any other extension that wraps the audit.
 
-Here is the line of an `execute_query` call, written by the server in a real run (`service`
-mode behind a token check, with `trino-tags` too, `MCP_LOG_FORMAT=json`), without its `level` and
-`logger` and put on several lines:
+Here is the line of an `execute_query` call (`service` mode behind a token check, with
+`trino-tags` too, `MCP_LOG_FORMAT=json`), without its `level` and `logger` and put on several
+lines:
 
 ```json
 {
   "ts": "2026-11-28T16:15:18.261Z",
   "event": "tool_call",
-  "request_id": "preuve-087-appel",
+  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "agent-essai",
+  "client_id": "reporting-agent",
   "mcp_client": "mcp/0.1.0",
   "client_ip": "198.51.100.7",
   "identity_mode": "service",
-  "trino_user": "A12345",
+  "trino_user": "mcp-service",
   "ok": true,
   "error": "",
   "duration_ms": 1278,
   "query_ids": ["20261128_161517_00302_qyb4k"],
-  "token_id": "jti-essai-1",
+  "token_id": "jti-0001",
   "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
   "tables": ["tpch.tiny.nation"],
   "rows": 3,

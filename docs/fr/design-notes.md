@@ -16,17 +16,16 @@ n'atteindrait jamais les tools.
 
 **Le montage ne dépend pas du transport.** Un seul chemin de code construit l'application du
 transport et y monte le middleware, quel que soit le transport. Un test le vérifie pour chaque
-transport, parce que le middleware a un temps vécu sur un seul chemin de code, que le transport par
-défaut ne prenait jamais.
+transport, pour que le middleware ne puisse pas se trouver sur un chemin de code que le transport
+par défaut ne prend jamais.
 
 **Chaque tool passe par le mode d'identité, pas seulement `execute_query`.** Lister les catalogs,
 les schémas et les tables, c'est lire des métadonnées, et les métadonnées sont des données. Un test
 parcourt chaque tool pour vérifier qu'il atteint Trino de la même façon.
 
 **Le contrôle de lecture seule se fait sur l'arbre, n'importe où dans l'arbre.** Un contrôle du
-premier mot-clé laisse passer `WITH w AS (DELETE FROM t) SELECT 1`. Un contrôle du nœud racine
-aussi, jusqu'à ce qu'un test adverse contre un vrai Trino le prenne en défaut. Le contrôle parcourt
-désormais tout l'arbre.
+premier mot-clé laisse passer `WITH w AS (DELETE FROM t) SELECT 1`. Un contrôle du seul nœud
+racine le laisse passer aussi. Le contrôle parcourt tout l'arbre.
 
 **Les table functions sont refusées.** `TABLE(pg.system.query(query => '...'))` s'analyse comme un
 simple `SELECT`, et pourtant elle envoie du SQL brut à la source sous le compte propre du

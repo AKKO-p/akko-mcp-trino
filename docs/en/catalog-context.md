@@ -147,26 +147,20 @@ group must share the same access control (see
 
 ## Large catalogs
 
-Measured on one machine against Apache Atlas 2.4.0, with a table of 2,000 columns, each column
-described and holding one glossary term, in a glossary of 50,000 terms:
+For tables of thousands of columns, each described and holding glossary terms:
 
-- **Time budgets.** Atlas answered the read of that table in 5.85 s. With the defaults,
-  `MCP_CONTEXT_TIMEOUT_SECONDS=5` and `ATLAS_TIMEOUT_SECONDS=5`, four calls of `describe_table` on
-  the table in a row, caches empty at the first, served no context twice (`unavailable`), then a
-  part of it twice (`partial`). With both at 20 s, `TRINO_MAX_ROWS=2000` and
-  `MCP_CONTEXT_RESPONSE_CHARS=60000`, the first call, caches empty, answered in 12.35 s with the
-  context, cut to that length. For tables that wide, raise the two time settings together.
-- **Seeding a test catalog.** Through `POST /api/atlas/v2/glossary/terms`, the time per term grew
-  with the glossary: in batches of 500 terms, the first batch took 15.1 s and the 51st 211.6 s,
-  about 2.4 terms a second. Through `POST /api/atlas/v2/entity/bulk`, 50,000 terms of type
-  `AtlasGlossaryTerm`, each with its `anchor` relationship to the glossary, in batches of 500, took
-  734.8 s in all, about 68 a second. Updating a glossary of 50,000 terms
-  (`PUT /api/atlas/v2/glossary/{guid}/partial`) took 590 s. To seed a large test glossary, write
-  its terms through `entity/bulk`.
-- **The policy engine.** During a burst of 50 calls of `describe_table` on that table, Trino asked
-  OPA to filter its 2,000 columns for each call. An OPA limited to 64 MB was killed for lack of
-  memory; Trino then failed every statement, and the server served no context. 512 MB was enough.
-  Size the policy engine for bursts on wide tables.
+- **Time budgets.** Atlas can take several seconds to read such a table. With the defaults,
+  `MCP_CONTEXT_TIMEOUT_SECONDS=5` and `ATLAS_TIMEOUT_SECONDS=5`, the first calls may serve no
+  context (`unavailable`) or a part of it (`partial`). For tables that wide, raise the two time
+  settings together, for example both to 20 s.
+- **Seeding a test catalog.** Through `POST /api/atlas/v2/glossary/terms`, the time per term grows
+  with the glossary. To seed a large test glossary, write its terms through
+  `POST /api/atlas/v2/entity/bulk`, as `AtlasGlossaryTerm` entities with their `anchor`
+  relationship to the glossary, in batches of a few hundred.
+- **The policy engine.** For each call of `describe_table`, Trino asks OPA to filter every column
+  of the table. An OPA with too little memory is killed during a burst on a wide table; Trino then
+  fails every statement, and the server serves no context. Give OPA 512 MB at least, and size it
+  for bursts on wide tables.
 
 ## Check, logs and shutdown
 

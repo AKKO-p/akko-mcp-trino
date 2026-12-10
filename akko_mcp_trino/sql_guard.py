@@ -39,8 +39,8 @@ _SHOWN_NAME_CHARS = 100
 # (see ``_describe_is_governed``).
 _READ_TYPES = (exp.Select, exp.SetOperation, exp.Subquery, exp.Values)
 # Node types that WRITE or have side effects, wherever they sit in the tree.
-# Checking only the root once let ``WITH w AS (DELETE FROM t) SELECT 1``
-# through (found by the live adversarial proof, 12 September 2026).
+# Checking only the root would let ``WITH w AS (DELETE FROM t) SELECT 1``
+# through.
 _WRITE_TYPES = (
     exp.Insert,
     exp.Update,

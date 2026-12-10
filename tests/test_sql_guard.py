@@ -105,9 +105,9 @@ def test_is_read_only_sql_blocks_edge_cases_the_prefix_filter_missed(sql):
     ],
 )
 def test_write_nested_anywhere_in_the_tree_is_refused(sql):
-    """Found by the live adversarial proof on 12 September 2026: the guard only
-    looked at the root node, so a write wrapped in a CTE reached Trino. Trino
-    happened to refuse it as a syntax error; the guard must not rely on that."""
+    """A guard that only looks at the root node lets a write wrapped in a CTE
+    reach Trino. Trino may refuse it as a syntax error; the guard must not rely
+    on that."""
     from akko_mcp_trino.sql_guard import is_read_only_sql
 
     assert is_read_only_sql(sql) is False
@@ -125,9 +125,8 @@ def test_write_nested_anywhere_in_the_tree_is_refused(sql):
     ],
 )
 def test_explain_of_a_write_or_explain_analyze_is_refused(sql):
-    """Found on 13 September 2026 while reading another server's guard: sqlglot
-    parses EXPLAIN as an opaque Command, and Trino's EXPLAIN ANALYZE executes
-    the statement it explains. `EXPLAIN ANALYZE INSERT …` was a write that passed."""
+    """sqlglot parses EXPLAIN as an opaque Command, and Trino's EXPLAIN ANALYZE
+    executes the statement it explains: `EXPLAIN ANALYZE INSERT …` is a write."""
     from akko_mcp_trino.sql_guard import is_read_only_sql
 
     assert is_read_only_sql(sql) is False
@@ -163,8 +162,7 @@ def test_explain_of_a_read_is_allowed_once_opened(sql):
     ],
 )
 def test_table_functions_are_refused(sql):
-    """Found on 23 September 2026, proven on the live on 24 September: a
-    connector table function such as `system.query` sends raw SQL to the source
+    """A connector table function such as `system.query` sends raw SQL to the source
     under the connector's own account, so Trino applies neither row filters nor
     column masks. The engine policy refuses it too; the guard refuses every
     table function, fail closed."""

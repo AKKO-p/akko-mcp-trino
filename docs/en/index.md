@@ -63,7 +63,7 @@ These files stay at the root of the repository: [`examples/`](../../examples/),
 [README](../../charts/akko-mcp-trino/README.md) and the Atlas provider's
 [README](../../providers/atlas/README.md).
 
-The interactive version of the five steps of the README is on
+The interactive version of the steps of the README is on
 [akko-ai.com/en/docs/understand](https://akko-ai.com/en/docs/understand/). How it works, end to
 end, is on [akko-ai.com/en/docs/how-it-works](https://akko-ai.com/en/docs/how-it-works/), and the
 site's guide is on [akko-ai.com/en/docs/open-source-core](https://akko-ai.com/en/docs/open-source-core/).
