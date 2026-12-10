@@ -78,6 +78,11 @@ _EXPLAIN_RE = re.compile(
 # fewer, Trino fills in the session catalog (and schema).
 _SHOW_QUALIFIED_PARTS = {"SCHEMAS": 1, "TABLES": 2, "COLUMNS": 3}
 _NAME_TOKENS = (TokenType.VAR, TokenType.IDENTIFIER)
+# The trees a SHOW parses to: an opaque Command, or, for the kinds sqlglot 30.37 and later
+# structure in the Trino dialect (CATALOGS, SCHEMAS, TABLES, COLUMNS, STATS), a Show. Its
+# words decide either way (``_show_is_governed``), so the verdict does not depend on the
+# version; a SHOW names no table for the audit or the column advice.
+_SHOW_TYPES = (exp.Command, exp.Show)
 
 
 # What the nesting scan stops at: a bracket, a quote, or the start of a comment.
@@ -249,7 +254,7 @@ def _show_is_governed(
 
     Only the kinds of ``_SHOW_ALLOWED`` pass, plus those ``extra_reads`` opens.
 
-    sqlglot keeps SHOW as an opaque command, so its words are tokenized: a name
+    The words are tokenized, whatever tree sqlglot builds for the SHOW: a name
     ``system`` anywhere refuses it. When the session catalog is ``system``, only
     ``SHOW CATALOGS`` and a SHOW SCHEMAS / TABLES / COLUMNS whose FROM names a
     catalog are let through; any other SHOW would be read in ``system``.
@@ -452,20 +457,22 @@ def _is_read_only(
         if any(isinstance(node, _WRITE_TYPES) for node in st.walk()):
             return False
         return not _reads_outside_governed_tables(st, session_catalog)
-    if isinstance(st, exp.Command):  # SHOW and EXPLAIN, unstructured
-        s = s[tokens[0].start :]
-        if head == "EXPLAIN":
-            # An EXPLAIN never explains an EXPLAIN.
-            if explained or "EXPLAIN" not in extra_reads:
-                return False
-            m = _EXPLAIN_RE.match(s)
-            if m is None or m.group(1):  # malformed, or ANALYZE: it would run the statement
-                return False
-            # the explained statement must itself be a read
-            return _is_read_only(parsed, m.group(2), session_catalog, extra_reads, True)
-        if head == "SHOW":
-            rest = (s.split(None, 1) + [""])[1]
-            return _show_is_governed(rest, session_catalog, extra_reads)
+    if head == "SHOW" and isinstance(st, _SHOW_TYPES):
+        # Its words decide, whatever tree the parser builds; a write anywhere below refuses it.
+        rest = (s[tokens[0].start :].split(None, 1) + [""])[1]
+        below = (node for node in st.walk() if node is not st)
+        return not any(isinstance(node, _WRITE_TYPES) for node in below) and _show_is_governed(
+            rest, session_catalog, extra_reads
+        )
+    if head == "EXPLAIN" and isinstance(st, exp.Command):  # unstructured
+        # An EXPLAIN never explains an EXPLAIN.
+        if explained or "EXPLAIN" not in extra_reads:
+            return False
+        m = _EXPLAIN_RE.match(s[tokens[0].start :])
+        if m is None or m.group(1):  # malformed, or ANALYZE: it would run the statement
+            return False
+        # the explained statement must itself be a read
+        return _is_read_only(parsed, m.group(2), session_catalog, extra_reads, True)
     return False  # Insert / Update / Delete / Create / Drop / Alter / Grant / …
 
 
@@ -481,6 +488,12 @@ def referenced_tables(sql: Union[str, ParsedSQL]) -> list[str]:
     return _referenced_tables(parsed, parsed.text)
 
 
+def _naming_trees(statements: list[exp.Expr]) -> list[exp.Expr]:
+    """The statements that name tables: a SHOW, opaque or structured, names none, as its
+    FROM may hold a catalog or a schema rather than a table."""
+    return [st for st in statements if not isinstance(st, exp.Show)]
+
+
 def _referenced_tables(parsed: ParsedSQL, text: str, explained: bool = False) -> list[str]:
     s = text.strip()
     m = None if explained else _EXPLAIN_RE.match(s)  # one EXPLAIN is seen through, not two
@@ -490,7 +503,7 @@ def _referenced_tables(parsed: ParsedSQL, text: str, explained: bool = False) ->
     if statements is None:  # unparseable: nothing named
         return []
     names: set[str] = set()
-    for st in statements:
+    for st in _naming_trees(statements):
         ctes = {cte.alias_or_name.lower() for cte in st.find_all(exp.CTE)}
         for table in st.find_all(exp.Table):
             if not isinstance(table.this, exp.Identifier):
@@ -538,7 +551,7 @@ def _column_scope(parsed: ParsedSQL, text: str, explained: bool = False) -> Colu
         return ColumnScope(False, ())
     bare = True
     tables: list[tuple[tuple[str, ...], str]] = []
-    for st in statements:
+    for st in _naming_trees(statements):
         ctes = {cte.alias_or_name.lower() for cte in st.find_all(exp.CTE)}
         nested = any(s.find_ancestor(exp.Select) is not None for s in st.find_all(exp.Select))
         # A column without a qualifier may belong to a CTE or a nested SELECT (a subquery,
