@@ -26,6 +26,8 @@ from check import (  # noqa: E402
 )
 
 RESULTS: list[tuple[str, bool, str]] = []
+# The span the client of the otel step says its calls come from (check.py, CLIENT_SPAN).
+CLIENT_SPAN_ID = "00f067aa0ba902b7"
 
 
 def check(name: str, ok: bool, detail: object = "") -> None:
@@ -302,6 +304,150 @@ def verify_metrics_levels(lines: dict[str, list[dict]], sent: dict) -> None:
     )
 
 
+def jaeger_spans(rid: str) -> list[dict]:
+    """The spans of the trace a call of the otel step belongs to, each with its service name and
+    its tags as a dict."""
+    path = f"{OUT}/otel-{rid}.json"
+    trace = json.load(open(path)) if os.path.exists(path) else {}
+    processes = trace.get("processes", {})
+    spans = []
+    for span in trace.get("spans", []):
+        spans.append(
+            {
+                **span,
+                "service": processes.get(span.get("processID"), {}).get("serviceName", ""),
+                "tagged": {tag["key"]: tag["value"] for tag in span.get("tags", [])},
+            }
+        )
+    return spans
+
+
+def verify_otel(lines: dict[str, list[dict]], sent: dict) -> None:
+    """MCP_OTEL: on, one trace from the client's span to Trino's query, the server's spans
+    named and described as the conventions say, without a message, a statement or a person;
+    under an agent that installs an SDK, on sends the same and off sends nothing."""
+    secrets = ("TRACE-CANARY-SQL-7d1f", "ALGERIA", "alice", "eyJ", "Access Denied")
+    for rid, service in (
+        ("trace-otel-on", "akko-mcp-trino"),
+        ("trace-otel-agent", "akko-mcp-trino-agent"),
+    ):
+        server = sent[rid]["server"]
+        line = (by_request(lines, rid) or [{}])[0]
+        spans = jaeger_spans(rid)
+        ours = [span for span in spans if span["service"] == service]
+        call = [span for span in ours if span["operationName"] == "tools/call execute_query"]
+        query = [span for span in ours if span["operationName"] == "SELECT tpch.tiny.nation"]
+        check(
+            f"otel {server}: the call is one SERVER span over one CLIENT span, under the client's",
+            len(call) == 1
+            and len(query) == 1
+            and call[0]["tagged"].get("span.kind") == "server"
+            and query[0]["tagged"].get("span.kind") == "client"
+            and any(ref["spanID"] == CLIENT_SPAN_ID for ref in call[0].get("references", []))
+            and any(ref["spanID"] == call[0]["spanID"] for ref in query[0].get("references", [])),
+            [(s["service"], s["operationName"], s.get("references")) for s in spans][:8],
+        )
+        if not (call and query):
+            continue
+        tags, qtags = call[0]["tagged"], query[0]["tagged"]
+        check(
+            f"otel {server}: the server span names the call as the audit line does",
+            tags.get("mcp.method.name") == "tools/call"
+            and tags.get("gen_ai.operation.name") == "execute_tool"
+            and tags.get("gen_ai.tool.name") == "execute_query"
+            and tags.get("jsonrpc.request.id") == line.get("rpc_id")
+            and tags.get("akko.mcp_trino.request_id") == rid
+            and tags.get("akko.mcp_trino.identity_mode") == "jwt"
+            and tags.get("network.transport") == "tcp",
+            tags,
+        )
+        query_ids = line.get("query_ids") or [""]
+        check(
+            f"otel {server}: the query span names Trino's query, its rows, its table",
+            qtags.get("db.system.name") == "trino"
+            and qtags.get("db.namespace") == "tpch"
+            and qtags.get("db.operation.name") == "SELECT"
+            and qtags.get("db.collection.name") == "tpch.tiny.nation"
+            and qtags.get("trino.query_id") == query_ids[-1]
+            and qtags.get("db.response.returned_rows") == line.get("rows"),
+            qtags,
+        )
+        by_id = {span["spanID"]: span for span in spans}
+
+        def ancestors(span: dict) -> list[str]:
+            chain = []
+            while span.get("references") and len(chain) < 64:
+                chain.append(span["references"][0]["spanID"])
+                span = by_id.get(chain[-1], {})
+            return chain
+
+        trino_query = [
+            span
+            for span in spans
+            if span["service"] == "trino"
+            and span["operationName"] == "query"
+            and span["tagged"].get("trino.query_id") == query_ids[-1]
+        ]
+        check(
+            f"otel {server}: Trino's query span, with the same trino.query_id, is under the "
+            "query span",
+            len(trino_query) == 1
+            and ancestors(trino_query[0])[:3]
+            == [ancestors(trino_query[0])[0], query[0]["spanID"], call[0]["spanID"]]
+            and by_id[ancestors(trino_query[0])[0]]["service"] == "trino",
+            [(s["operationName"], ancestors(s)[:3]) for s in trino_query],
+        )
+        text = json.dumps(ours)
+        check(
+            f"otel {server}: no statement, value, person, token or message in the server's spans",
+            not any(word in text for word in secrets)
+            and "db.query.text" not in text
+            and not any(span.get("logs") for span in ours),
+            [w for w in secrets if w in text],
+        )
+    refused = jaeger_spans("trace-otel-on-refused")
+    call = [s for s in refused if s["operationName"] == "tools/call execute_query"]
+    query = [
+        s
+        for s in refused
+        if s["service"] == "akko-mcp-trino" and s["tagged"].get("span.kind") == "client"
+    ]
+    line = (by_request(lines, "trace-otel-on-refused") or [{}])[0]
+    check(
+        "otel otel: a call Trino refuses, its codes and no message",
+        len(call) == 1
+        and len(query) == 1
+        and call[0]["tagged"].get("error.type") == line.get("error")
+        and query[0]["tagged"].get("error.type") == "PERMISSION_DENIED"
+        and all(s["tagged"].get("otel.status_code") == "ERROR" for s in call + query)
+        and not any("otel.status_description" in s["tagged"] for s in call + query)
+        and not any(s.get("logs") for s in call + query)
+        and not any(word in json.dumps(call + query) for word in secrets),
+        [(s["operationName"], s["tagged"]) for s in call + query],
+    )
+    off = jaeger_spans("trace-otel-off")
+    services = sent.get("otel-services", {}).get("services") or []
+    off_line = (by_request(lines, "trace-otel-off") or [{}])[0]
+    check(
+        "otel otel-off: under an agent that installs an SDK, MCP_OTEL=off sends no span",
+        not off
+        and "akko-mcp-trino" in services
+        and "akko-mcp-trino-off" not in services
+        and off_line.get("ok") is True,
+        (len(off), services),
+    )
+    starts = {
+        server: next((one.get("otel") for one in mine if one.get("event") == "server_start"), None)
+        for server, mine in lines.items()
+        if server in ("otel", "otel-agent", "otel-off", "jwt")
+    }
+    check(
+        "otel: server_start says otel",
+        starts == {"otel": "on", "otel-agent": "on", "otel-off": "off", "jwt": "off"},
+        starts,
+    )
+
+
 def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
     """Every server's log opens with server_start (seq 0) and ends with server_stop, which
     counts what came between; a limit changed changes config_sha256, a secret never shows."""
@@ -535,6 +681,8 @@ def main() -> int:
         verify_trino_receives(lines)
     if steps == "all" or "metrics-levels" in steps:
         verify_metrics_levels(lines, sent)
+    if steps == "all" or "otel" in steps:
+        verify_otel(lines, sent)
     if steps == "all" or "ranger" in steps:
         verify_ranger(lines)
     if steps == "all" or "lifecycle" in steps:

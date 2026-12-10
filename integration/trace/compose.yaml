@@ -146,6 +146,55 @@ services:
       MCP_RESOURCE_URL: http://mcp-log-debug:3000/mcp
       MCP_LOG_LEVEL: DEBUG
 
+  # MCP_OTEL: a collector and its store (Jaeger, which receives OTLP over HTTP and gRPC and
+  # answers its query API), the server with its own spans, and the same server under an
+  # OpenTelemetry agent that installs an SDK of its own, with MCP_OTEL=on and off.
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    healthcheck: {disable: true}
+
+  mcp-otel:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    image: ${MCP_OTEL_IMAGE}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_RESOURCE_URL: http://mcp-otel:3000/mcp
+      MCP_OTEL: "on"
+      OTEL_SERVICE_NAME: akko-mcp-trino
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_BSP_SCHEDULE_DELAY: "500"
+
+  mcp-otel-agent:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    image: ${MCP_OTEL_IMAGE}
+    command: ["opentelemetry-instrument", "akko-mcp-trino"]
+    depends_on:
+      trino: {condition: service_healthy}
+    environment: &agent-environment
+      MCP_LOG_FORMAT: json
+      MCP_RESOURCE_URL: http://mcp-otel-agent:3000/mcp
+      MCP_OTEL: "on"
+      OTEL_SERVICE_NAME: akko-mcp-trino-agent
+      OTEL_TRACES_EXPORTER: otlp_proto_http
+      OTEL_METRICS_EXPORTER: none
+      OTEL_LOGS_EXPORTER: none
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_BSP_SCHEDULE_DELAY: "500"
+
+  mcp-otel-off:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    image: ${MCP_OTEL_IMAGE}
+    command: ["opentelemetry-instrument", "akko-mcp-trino"]
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      <<: *agent-environment
+      MCP_RESOURCE_URL: http://mcp-otel-off:3000/mcp
+      MCP_OTEL: "off"
+      OTEL_SERVICE_NAME: akko-mcp-trino-off
+
   # The Ranger phase (profile ranger, run.sh step 5), once the servers above are stopped: Trino
   # 484 with its own Ranger plugin, and Trino 377 with the plugin of Apache Ranger 2.4, each
   # with the same ways in as the integration Trino, and a jwt server in front of each, with

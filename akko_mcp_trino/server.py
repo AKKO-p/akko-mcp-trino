@@ -21,7 +21,7 @@ from __future__ import annotations
 import inspect
 from typing import Any, Callable, Iterable, Mapping, Sequence, Tuple
 
-from . import __version__
+from . import __version__, spans
 from .audit import (
     TRACE_FROM_CLIENT,
     TRACE_FROM_EDGE,
@@ -249,7 +249,7 @@ def build_server(
     (``CallGate.from_config``: ``MCP_MAX_CONCURRENT_CALLS``, ``MCP_RATE_LIMIT_*``); whoever
     must cancel the calls in flight passes their own. ``tools_exposed``, when given, receives
     the names of the tools the server exposes, a plugin's included, once they are known."""
-    problems = config.problems()
+    problems = [*config.problems(), *spans.problems(config)]
     if problems:
         raise ValueError("; ".join(problems))
     instructions = instructions_for(config)
@@ -274,9 +274,14 @@ def build_server(
     if audit is not None:
         for ext in exts:
             audit = ext.wrap_audit(audit)
+    # The MCP SDK's spans carry the message of an unexpected exception: never sent. With
+    # MCP_OTEL=on, the server's own span wraps each request, inside the binding it reads.
+    spans.drop_sdk_spans(mcp)
     middleware = getattr(mcp, "middleware", None)
     if isinstance(middleware, list):
         middleware.append(request_binding(metrics))
+        if config.otel == "on":
+            middleware.append(spans.server_spans(config.trino_identity_mode, config.transport))
     # The loop is only built here: its thread starts once every tool is registered.
     loop = ContextLoop()
     context = None

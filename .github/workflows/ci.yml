@@ -153,7 +153,7 @@ jobs:
       # uv and the test tools at the versions of requirements/dev.txt; the package's dependencies
       # at the versions its ranges allow.
       - run: pip install --require-hashes -r requirements/build.txt -r requirements/dev.txt
-      - run: uv venv && uv pip install --resolution ${{ matrix.resolution }} -e . $(bash scripts/lock.sh pins pytest pytest-cov)
+      - run: uv venv && uv pip install --resolution ${{ matrix.resolution }} -e ".[otel]" $(bash scripts/lock.sh pins pytest pytest-cov)
       - name: tests at the ${{ matrix.resolution }} versions of every dependency
         run: .venv/bin/python -m pytest -q
   windows:
