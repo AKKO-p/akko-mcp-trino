@@ -16,6 +16,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - Docs: example values and wording cleaned up.
+- Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
 
 ## [0.9.0] - 2026-11-30
 
