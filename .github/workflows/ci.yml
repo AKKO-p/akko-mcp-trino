@@ -35,8 +35,13 @@ jobs:
         with:
           python-version: ${{ needs.versions.outputs.python }}
       - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends libkrb5-dev
+          # An Ubuntu mirror of the runner sometimes serves an incomplete index: try again.
+          for try in 1 2 3; do
+            sudo apt-get update -qq -o Acquire::Retries=3 &&
+              sudo apt-get install -y --no-install-recommends libkrb5-dev && break
+            if [ "$try" = 3 ]; then exit 1; fi
+            sleep 20
+          done
       - run: pip install --require-hashes -r requirements/build.txt -r requirements/dev.txt
       - name: the locks are fresh
         run: bash scripts/lock.sh check
@@ -123,8 +128,13 @@ jobs:
             # it: wheels from its lock with their hashes, gssapi and krb5 built from their sdists
             # without isolation by the locked build tools, against the system's MIT Kerberos,
             # then installed from those wheels only.
-            sudo apt-get update -qq
-            sudo apt-get install -y --no-install-recommends libkrb5-dev
+            # An Ubuntu mirror of the runner sometimes serves an incomplete index: try again.
+            for try in 1 2 3; do
+              sudo apt-get update -qq -o Acquire::Retries=3 &&
+                sudo apt-get install -y --no-install-recommends libkrb5-dev && break
+              if [ "$try" = 3 ]; then exit 1; fi
+              sleep 20
+            done
             pip wheel --no-deps --no-build-isolation --require-hashes \
               -r requirements/kerberos.txt -w /tmp/kerberos
             /tmp/licenses/bin/pip install --no-index --find-links /tmp/kerberos \
