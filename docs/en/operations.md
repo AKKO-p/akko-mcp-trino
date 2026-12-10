@@ -127,40 +127,40 @@ still says when it was written. A later minor release may make `json` the defaul
 
 ### A tool call
 
-Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in `jwt`
+Every tool call, a plugin's included, writes one line. Here is one, in `json`, in `jwt`
 mode, from a client of the 2025-11-25 revision with a session (`MCP_STATELESS_HTTP=false`), put on
 several lines for reading (the server writes it on one). The fields up to `query_ids` are those
 of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line):
 
 ```json
 {
-  "ts": "2026-12-09T21:01:54.069Z",
+  "ts": "2026-11-28T16:15:17.269Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "trace-pr1-stateful-2025",
+  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "mcp-host",
+  "client_id": "reporting-agent",
   "mcp_client": "mcp/0.1.0",
-  "client_ip": "172.22.0.9",
+  "client_ip": "198.51.100.7",
   "identity_mode": "jwt",
   "trino_user": "alice",
   "ok": true,
   "error": "",
   "duration_ms": 345,
-  "query_ids": ["20261209_210153_00007_tatyz"],
+  "query_ids": ["20261128_161517_00302_qyb4k"],
   "protocol_version": "2025-11-25",
   "rpc_id": "2",
-  "mcp_session": "b5edad2b136ac9d3",
-  "token_id": "onrtro:3fe4b21c-5eb4-66bc-a196-69cb81e952d6",
-  "sql_sha256": "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff",
+  "mcp_session": "9c4f1a2e7b3d5068",
+  "token_id": "jti-0001",
+  "sql_sha256": "f0359bcef53a8cf104088dca1e2a2ff02ef3c9a2cbd35210117e0e02dce5b93c",
   "tables": ["tpch.tiny.nation"],
   "rows": 25,
   "truncated": false,
   "metadata_served": [],
   "audit_version": 2,
-  "instance": "72d2b7581b2b",
+  "instance": "3c9e1f7a2b64",
   "seq": 1,
   "transport": "streamable-http"
 }
@@ -208,10 +208,10 @@ JSON schema of a line, checked by the tests against the lines the server writes.
 Every request refused before a tool runs writes one line, with `"event":"refused"`, and counts in
 `mcp_trino_request_refusals_total{reason}`: at the door, and for a tool call the server's limits
 refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-once-and-rate-limits)).
-A real line, a request without a token, the fifth line of its process:
+An example line, a request without a token, the fifth line of its process:
 
 ```json
-{"ts":"2026-12-09T21:01:57.412Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"trace-pr1-refused","reason":"missing_token","status":401,"client_ip":"172.22.0.9","subject":"","client_id":"","audit_version":2,"instance":"418e01530521","seq":5,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http"}
 ```
 
 | Field | Meaning |
@@ -262,16 +262,16 @@ Every process opens its audit with a `server_start` line, `seq` 0, as it is abou
 closes it with a `server_stop` line. Between the two come its calls and its refusals, numbered
 from 1. An auditor reads in them which version and which settings served a call (same
 `instance`), and a store tells a line lost from the end of a process: `last_seq` is the `seq` of
-the line before the stop. Real lines, the jwt server of the proof, which answered four calls and refused a
+the line before the stop. Example lines, a jwt server that answered four calls and refused a
 request, stopped by SIGTERM:
 
 ```json
-{"ts":"2026-12-09T21:35:03.292Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.9.0","build":"23bbc4282b30572c5e018c83d70000c8491ed164","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"810ceb081b7f032b553a54a977cdb22ba323e67973ca5b6325325dde255220ae","audit_version":2,"instance":"c8a4d9a8fabf","seq":0,"transport":"streamable-http"}
-{"ts":"2026-12-09T21:35:22.248Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":18.956,"calls":4,"last_seq":5,"audit_version":2,"instance":"c8a4d9a8fabf","seq":6,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":18.956,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
 ```
 
-Started again with `TRINO_MAX_ROWS=7`, the next process wrote `instance` `bcba4afd9481`,
-`limits.max_rows` 7 and another `config_sha256` (`014d8bb30aaa52df...`).
+Started again with `TRINO_MAX_ROWS=7`, the next process writes `instance` `6f18a3d2c7e0`,
+`limits.max_rows` 7 and another `config_sha256` (`a93e51c07d2b84f6...`).
 
 | Field | Meaning |
 |---|---|
