@@ -182,11 +182,12 @@ range of `pyproject.toml` only when a new version falls outside it
 `release.in` and `kerberos.in` make it compile the locks they read first; its
 image has the MIT Kerberos headers that the `kerberos` lock needs.
 
-The release downloads one tool outside pip, `mcp-publisher`, at the exact
-version of `MCP_PUBLISHER_VERSION` in `.github/workflows/release.yml`, and
-fails unless its archive matches `MCP_PUBLISHER_SHA256`. Dependabot cannot
-follow it: to move it, set both from the new release. The hash is the
-`mcp-publisher_linux_amd64.tar.gz` line of its `registry_<version>_checksums.txt`.
+The `registry` workflow lists a release in the official MCP registry. Run it by hand with the
+release's tag, once PyPI serves the version. It downloads one tool outside pip, `mcp-publisher`,
+at the exact version of `MCP_PUBLISHER_VERSION` in `.github/workflows/registry.yml`, and fails
+unless its archive matches `MCP_PUBLISHER_SHA256`. Dependabot cannot follow it: to move it, set
+both from the new release. The hash is the `mcp-publisher_linux_amd64.tar.gz` line of its
+`registry_<version>_checksums.txt`.
 
 ## Pull requests
 

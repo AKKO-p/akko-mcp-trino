@@ -573,14 +573,13 @@ SIGNING_JOBS = {
     ("release.yml", job)
     for job in (
         "pypi",
-        "registry",
         "provenance",
         "image-provenance",
         "image-ubi9-provenance",
         "image-sign",
         "chart-publish",
     )
-} | {("scorecard.yml", "analysis")}
+} | {("scorecard.yml", "analysis"), ("registry.yml", "publish")}
 
 
 def test_every_workflow_is_read_only_unless_a_job_says_otherwise() -> None:

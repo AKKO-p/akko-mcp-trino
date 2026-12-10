@@ -44,6 +44,9 @@ names, types, values and order; the line is longer, and some fields are new:
   spans instead, without the messages the SDK's carried. The published image does not carry the
   extra: install it in an image of your own.
 - **`server_start`** has an `otel` field (`off` or `on`), before `config_sha256`.
+- **The name in the MCP registry.** `io.github.AKKO-p/akko-mcp-trino` replaces
+  `io.github.ab2dridi/akko-mcp-trino`, which stays at 0.9.0. The package on PyPI and the images
+  keep their names.
 - **Your own image.** Built from the repository's Dockerfiles, it says its commit only if the
   build passes it: `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`. Without it, `build` is
   empty.
