@@ -30,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 - `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
 - Docs: example values and wording cleaned up.
 - The MCP SDK's span middleware is removed from the server, whatever `MCP_OTEL` says: an OpenTelemetry SDK that the platform installs no longer receives the SDK's spans, whose status carried the message of an unexpected exception.
+- Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
 
 ### Fixed
 - The read-only check accepts `SHOW CATALOGS`, `SHOW SCHEMAS`, `SHOW TABLES`, `SHOW COLUMNS` and an opened `SHOW STATS` again with sqlglot 30.37.0 and later, which parse them in the Trino dialect as a structured `Show` rather than an opaque command: a SHOW is decided by its words whatever tree the parser builds, a write below it refuses it, and it names no table for the audit; nothing more is accepted than before.
