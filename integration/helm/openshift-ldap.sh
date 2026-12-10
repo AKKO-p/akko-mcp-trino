@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The chart's live proof of the ldap case on OpenShift, in the current project only, with a
+# The chart's integration test of the ldap case on OpenShift, in the current project only, with a
 # project member's rights: no namespace and no cluster-scoped object is created. The cluster
 # version of integration/ldap, and a fourth pass beside openshift.sh:
 #  - the UBI 9 image built in the project by a BuildConfig (Docker strategy) from

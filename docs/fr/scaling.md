@@ -48,7 +48,7 @@ fonctionne sans l'un ni l'autre.
 
 ## Dimensionner un réplica
 
-Mesures dans un bac à sable avec le SDK officiel comme client, Trino sur un CPU :
+Ordres de grandeur, avec le SDK officiel comme client, Trino sur un CPU :
 
 | Mesure | Valeur |
 |---|---|
@@ -95,14 +95,12 @@ main déclenche un avertissement.
 Le délai est celui du serveur, pas un hook `preStop` qui lance `sleep` : il ne demande aucun
 binaire dans l'image, et les réponses qu'il sert ferment leur connexion, ce qu'un `sleep` ne
 sait pas faire. Un second SIGTERM, ou SIGINT, arrête aussitôt. Sans le délai, le répartiteur
-envoie encore un instant de nouvelles connexions au pod qui s'arrête, et elles sont refusées :
-dans le bac à sable, 15 clients sur 24 ont été perdus pendant une mise à jour avec
-`shutdown.delaySeconds: 0`, aucun avec 5.
+envoie encore un instant de nouvelles connexions au pod qui s'arrête, et les clients qui se
+connectent pendant l'arrêt sont refusés ; gardez la valeur par défaut de 5 s.
 
-Dans le bac à sable, la requête d'un appel encore en cours au-delà d'un temps d'arrêt de 10 s a
-été annulée dans Trino (`USER_CANCELED`) 20 s après son départ, bien avant son propre budget de
-60 s ; avec les défauts, un appel de 60 s commencé avant l'arrêt a fini sur le pod qui
-s'arrêtait et son client a reçu la réponse.
+Une requête encore en cours au-delà du temps d'arrêt est annulée dans Trino (`USER_CANCELED`),
+avant la fin de son propre budget ; un appel qui tient dans le temps d'arrêt finit sur le pod qui
+s'arrête et son client reçoit la réponse.
 
 ## Mises à jour et vidages de nœuds
 
@@ -111,16 +109,14 @@ est prêt avant qu'un ancien s'arrête, puis l'ancien s'arrête proprement comme
 Deployment garde 3 anciens ReplicaSets pour un retour arrière (`revisionHistoryLimit`), là où
 Kubernetes en garde 10 : chacun compte dans le quota du namespace. Avec le
 transport sans état par défaut, un client continue de fonctionner pendant la mise à jour : son
-appel en cours finit sur l'ancien pod, et sa requête suivante atteint un nouveau. Dans le bac à
-sable, 24 clients en charge (12 en 2026-07-28, 8 d'une révision 2025, 4 qui interrogeaient Trino)
-ont traversé la mise à jour de trois réplicas sans une erreur, et la suppression d'un pod aussi.
+appel en cours finit sur l'ancien pod, et sa requête suivante atteint un nouveau. Avec le
+transport sans état, les clients traversent une mise à jour progressive sans erreur.
 
 Ce qui reste perdu :
 
 - un appel coupé par SIGKILL : un pod supprimé avec `--grace-period=0 --force`, tué par le noyau
   par manque de mémoire, ou au-delà de son délai de grâce. Son client attend son délai de
-  lecture ; dans le bac à sable, 2 clients sur 24 ont perdu ainsi un appel en vol, les autres ont
-  continué sur les autres réplicas ;
+  lecture ;
 - un appel plus long que le temps d'arrêt : son client reçoit une erreur, et sa requête est
   annulée ;
 - avec `MCP_STATELESS_HTTP=false` ou `sse`, toutes les sessions du pod qui s'arrête : le client

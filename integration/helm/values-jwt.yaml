@@ -1,4 +1,4 @@
-# The chart as the live proof installs it in jwt mode, the default: Trino over https with
+# The chart as the integration test installs it in jwt mode, the default: Trino over https with
 # JWT authentication, the caller's token exchanged at the test Keycloak for a token issued
 # for Trino, the test CA mounted for Trino, the token endpoint and the JWKS fetch
 # (SSL_CERT_FILE), the door and the NetworkPolicy on.

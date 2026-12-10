@@ -127,7 +127,7 @@ still says when it was written. A later minor release may make `json` the defaul
 
 ### A tool call
 
-Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in
+Every tool call, a plugin's included, writes one line. Here is one, in `json`, in
 `service` mode behind a token check, with `fingerprint-audit` and `trino-tags`, put on several
 lines for reading (the server writes it on one); the fields after `query_ids` are the module's:
 
@@ -137,19 +137,19 @@ lines for reading (the server writes it on one); the fields after `query_ids` ar
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "preuve-087-appel",
+  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "agent-essai",
+  "client_id": "reporting-agent",
   "mcp_client": "mcp/0.1.0",
   "client_ip": "198.51.100.7",
   "identity_mode": "service",
-  "trino_user": "A12345",
+  "trino_user": "mcp-service",
   "ok": true,
   "error": "",
   "duration_ms": 1278,
   "query_ids": ["20261128_161517_00302_qyb4k"],
-  "token_id": "jti-essai-1",
+  "token_id": "jti-0001",
   "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
   "tables": ["tpch.tiny.nation"],
   "rows": 3,
@@ -186,11 +186,11 @@ of the core: it is dropped and counted in `extra_dropped`.
 Every request refused before a tool runs writes one line, with `"event":"refused"`, and counts in
 `mcp_trino_request_refusals_total{reason}`: at the door, and for a tool call the server's limits
 refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-once-and-rate-limits)).
-Real lines, a request without a token and a token signed by another key:
+Example lines, a request without a token and a token signed by another key:
 
 ```json
-{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-sans-jeton","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
-{"ts":"2026-11-28T16:15:18.552Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"preuve-087-forge","reason":"bad_signature","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
+{"ts":"2026-11-28T16:15:18.552Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"c5d29a3e7b1f4c08a6e2d9b3f1a7c845","reason":"bad_signature","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
 ```
 
 | Field | Meaning |
@@ -255,8 +255,8 @@ What Trino kept of the call above, and of a second call of the same request that
 (`/v1/query`):
 
 ```text
-20261128_161517_00302_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FINISHED
-20261128_161518_00303_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FAILED PERMISSION_DENIED
+20261128_161517_00302_qyb4k user=mcp-service source=trino-mcp clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FINISHED
+20261128_161518_00303_qyb4k user=mcp-service source=trino-mcp clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FAILED PERMISSION_DENIED
 ```
 
 In `service` mode, Trino sees `TRINO_USER` for every caller: the line's `subject` and `client_id`

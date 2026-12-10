@@ -64,7 +64,7 @@ Ces fichiers restent à la racine du dépôt : [`examples/`](../../examples/),
 [`SECURITY.fr.md`](../../SECURITY.fr.md), le [README](../../charts/akko-mcp-trino/README.md) de
 la chart Helm (en anglais) et le [README](../../providers/atlas/README.fr.md) du fournisseur Atlas.
 
-La version interactive des cinq étapes du README est sur
+La version interactive des étapes du README est sur
 [akko-ai.com/docs/comprendre](https://akko-ai.com/docs/comprendre/). Le fonctionnement de bout en
 bout est décrit sur [akko-ai.com/docs/comment-ca-marche](https://akko-ai.com/docs/comment-ca-marche/),
 et le guide du site sur [akko-ai.com/docs/coeur-open-source](https://akko-ai.com/docs/coeur-open-source/).
