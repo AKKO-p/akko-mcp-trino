@@ -19,6 +19,8 @@ graft docs/guides
 include requirements/*.in requirements/*.txt scripts/*.sh Dockerfile .github/workflows/*.yml
 include providers/atlas/pyproject.toml providers/atlas/README.md providers/atlas/README.fr.md
 include CHANGELOG.md MIGRATING.md pytest.ini server.json
+# The JSON schema of an audit line, which the tests check the lines against.
+include docs/audit-schema-v2.json
 recursive-include tests *.py
 graft examples
 graft docs/images

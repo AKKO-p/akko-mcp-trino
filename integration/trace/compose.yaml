@@ -1,0 +1,66 @@
+# The integration checks of the traceability of 0.10.0, on top of integration/compose.yaml: the same
+# Keycloak, Trino and servers, every audit line in JSON, and the servers the checks need
+# besides. Run by integration/trace/run.sh, never alone:
+#
+#   docker compose -f integration/compose.yaml -f integration/trace/compose.yaml ...
+#
+# Paths are relative to integration/, the directory of the first file.
+
+services:
+  trino:
+    image: trinodb/trino:484
+
+  mcp-jwt:
+    environment:
+      MCP_LOG_FORMAT: json
+
+  mcp-impersonation:
+    environment:
+      MCP_LOG_FORMAT: json
+
+  mcp-service:
+    environment:
+      MCP_LOG_FORMAT: json
+
+  # The jwt server with the sessions of 0.8 (MCP_STATELESS_HTTP=false): a client of the
+  # 2025-11-25 revision gets an Mcp-Session-Id, whose digest the line carries.
+  mcp-stateful:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_STATELESS_HTTP: "false"
+      MCP_RESOURCE_URL: http://mcp-stateful:3000/mcp
+
+  # service mode behind a token check: Trino sees the service account, the line the caller.
+  mcp-service-token:
+    extends: {file: compose.yaml, service: mcp-service}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_AUTH_ENABLED: "true"
+      MCP_AUTH_REQUIRED: "true"
+      MCP_JWKS_URL: https://keycloak:8443/realms/integration/protocol/openid-connect/certs
+      SSL_CERT_FILE: /certs/ca.crt
+      MCP_OIDC_ISSUER: https://keycloak:8443/realms/integration
+      MCP_OIDC_AUDIENCE: akko-mcp
+      MCP_JWT_USER_CLAIM: preferred_username
+
+  trace-check:
+    image: ${MCP_IMAGE:-akko-mcp-trino:integration}
+    pull_policy: never
+    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    profiles: ["check"]
+    entrypoint: ["python", "/integration/trace/check.py"]
+    environment:
+      INTEGRATION_PASSWORD: ${INTEGRATION_PASSWORD}
+      TRACE_STEPS: ${TRACE_STEPS:-all}
+    volumes:
+      - ./trace:/integration/trace:ro
+      - ../docs:/docs:ro
+      - certs:/certs:ro
+      - ${TRACE_OUT:?set by run.sh}:/out
+    mem_limit: 512m

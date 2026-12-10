@@ -66,57 +66,20 @@ Les métadonnées de ressource protégée nomment la portée :
 Voici les claims, par identity provider :
 
 - Keycloak : les défauts (`MCP_JWT_CLIENT_CLAIMS=azp,client_id`, `MCP_JWT_SCOPE_CLAIMS=scope`), testés par la suite d'intégration.
-- Entra ID : `MCP_JWT_SCOPE_CLAIMS=scp` ; le client est dans `azp` ou `appid` selon la version du token, vérifiez donc l'un de vos tokens. Non couvert par la suite d'intégration.
-- Okta : `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Non couvert par la suite d'intégration.
+- Entra ID : `MCP_JWT_SCOPE_CLAIMS=scp` ; le client est dans `azp` ou `appid` selon la version du token, vérifiez donc l'un de vos tokens. Non testé en conditions réelles.
+- Okta : `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Non testé en conditions réelles.
 
 ## fingerprint-audit
 
-Ce module ajoute à la ligne d'audit ce que l'appel a fait, après les champs du cœur (voir
-[Audit et journaux](operations.md#un-appel-de-tool)), dans cet ordre : `token_id` (le `jti` du
-token, jamais le token), `sql_sha256`, `tables`, `rows`, `truncated`, `metadata_served` (les tables
-dont la description de catalogue de données est parvenue à l'appelant). Le texte SQL n'a toujours
-aucun champ. Quand une réponse a été coupée, `truncated_reason` (`rows` ou `bytes`) suit
-`metadata_served` ; il est absent sinon.
+Depuis 0.10.0, ce module est un alias qui n'ajoute rien. Jusqu'à 0.9.0, il ajoutait à la ligne
+d'audit ce que l'appel avait fait : `token_id`, `sql_sha256`, `tables`, `rows`, `truncated`,
+`metadata_served` et `truncated_reason`. La ligne du cœur porte désormais ces champs elle-même, par
+défaut, avec les mêmes noms et le même sens : voir [Un appel de tool](operations.md#un-appel-de-tool).
+Le nom reste accepté dans `MCP_EXTENSIONS`, pour qu'aucune configuration ne casse, et `--check` dit
+qu'il ne fait rien :
 
-`sql_sha256` est le SHA-256 de l'instruction envoyée à Trino pour l'appelant. Un tool qui en envoie
-plusieurs garde la dernière qu'il a notée, celle qui a répondu à l'agent (l'agrégat de
-`profile_table`, l'échantillon de `describe_table`). L'historique de Trino garde le texte, et un
-moteur de policies qui l'enregistre obtient la même empreinte : servez-vous de l'empreinte pour les
-joindre.
-
-Chaque liste garde `MCP_AUDIT_MAX_NAMES` noms. Au-delà, `tables_cut` ou `metadata_served_cut`,
-juste après la liste, dit combien il y en avait de plus, chacun compté une fois. Un champ qu'une
-autre extension ajoute à la ligne n'écrase jamais l'un de ceux-ci : il est retiré et compté dans
-`extra_dropped`. Le serveur enveloppe l'audit dans l'ordre de `MCP_EXTENSIONS`, chaque enveloppe
-autour de la précédente : nommez donc `fingerprint-audit` avant toute autre extension qui enveloppe
-l'audit.
-
-Voici la ligne d'un appel d'`execute_query` (mode `service` derrière une vérification du token,
-avec `trino-tags` aussi, `MCP_LOG_FORMAT=json`), sans son `level` ni son `logger` et mise sur plusieurs lignes :
-
-```json
-{
-  "ts": "2026-11-28T16:15:18.261Z",
-  "event": "tool_call",
-  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
-  "tool": "execute_query",
-  "subject": "alice",
-  "client_id": "reporting-agent",
-  "mcp_client": "mcp/0.1.0",
-  "client_ip": "198.51.100.7",
-  "identity_mode": "service",
-  "trino_user": "mcp-service",
-  "ok": true,
-  "error": "",
-  "duration_ms": 1278,
-  "query_ids": ["20261128_161517_00302_qyb4k"],
-  "token_id": "jti-0001",
-  "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
-  "tables": ["tpch.tiny.nation"],
-  "rows": 3,
-  "truncated": false,
-  "metadata_served": []
-}
+```text
+fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line carries token_id, sql_sha256, tables, rows, truncated and metadata_served
 ```
 
 ## trino-tags

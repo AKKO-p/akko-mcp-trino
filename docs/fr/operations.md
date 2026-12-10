@@ -131,13 +131,14 @@ collecteur dit encore quand elle a été écrite. Une version mineure ultérieur
 ### Un appel de tool
 
 Chaque appel de tool, ceux des plugins compris, écrit une ligne. En voici une, en `json`,
-en mode `service` derrière une vérification du token, avec `fingerprint-audit` et `trino-tags`,
-mise sur plusieurs lignes pour la lecture (le serveur l'écrit sur une seule) ; les champs après
-`query_ids` sont ceux du module :
+en mode `jwt`, venue d'un client de la révision 2025-11-25 avec une session
+(`MCP_STATELESS_HTTP=false`), mise sur plusieurs lignes pour la lecture (le serveur l'écrit sur une
+seule). Les champs jusqu'à `query_ids` sont ceux de 0.9.0, dans le même ordre ; les autres sont
+arrivés avec 0.10.0 (version 2 de la ligne) :
 
 ```json
 {
-  "ts": "2026-11-28T16:15:18.261Z",
+  "ts": "2026-11-28T16:15:17.269Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
@@ -147,18 +148,25 @@ mise sur plusieurs lignes pour la lecture (le serveur l'écrit sur une seule) 
   "client_id": "reporting-agent",
   "mcp_client": "mcp/0.1.0",
   "client_ip": "198.51.100.7",
-  "identity_mode": "service",
-  "trino_user": "mcp-service",
+  "identity_mode": "jwt",
+  "trino_user": "alice",
   "ok": true,
   "error": "",
-  "duration_ms": 1278,
+  "duration_ms": 345,
   "query_ids": ["20261128_161517_00302_qyb4k"],
+  "protocol_version": "2025-11-25",
+  "rpc_id": "2",
+  "mcp_session": "9c4f1a2e7b3d5068",
   "token_id": "jti-0001",
-  "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
+  "sql_sha256": "f0359bcef53a8cf104088dca1e2a2ff02ef3c9a2cbd35210117e0e02dce5b93c",
   "tables": ["tpch.tiny.nation"],
-  "rows": 3,
+  "rows": 25,
   "truncated": false,
-  "metadata_served": []
+  "metadata_served": [],
+  "audit_version": 2,
+  "instance": "3c9e1f7a2b64",
+  "seq": 1,
+  "transport": "streamable-http"
 }
 ```
 
@@ -176,27 +184,40 @@ mise sur plusieurs lignes pour la lecture (le serveur l'écrit sur une seule) 
 | `ok`, `error` | le résultat ; `error` est un code, jamais un message, parce qu'un message de Trino peut citer une valeur lue dans une ligne (`Cannot cast '<value>' to INT`) : le type et le nom de l'erreur de Trino pour une erreur Trino (`USER_ERROR:INVALID_CAST_ARGUMENT`), la classe de toute autre exception (`TimeoutError`, `CallTimeout` au-delà du budget de l'appel), le code qu'un tool donne à son propre refus (`read_only`, `invalid_argument`, `sql_too_long`, `sql_too_nested`, `parse_deadline`, `parse_no_worker`, `parse_busy`, `parse_failed`, `result_columns_too_long`) ou un plugin avec `note(error=...)`, sinon `tool_error`. L'agent, lui, lit le message entier |
 | `duration_ms` | la durée de l'appel |
 | `query_ids` | les identifiants que Trino a donnés aux requêtes de l'appel, dans l'ordre, celui d'une requête en échec compris : la clé de l'historique de Trino (`system.runtime.queries`, `/v1/query`, les event listeners). Jusqu'à `MCP_AUDIT_MAX_NAMES` ; au-delà, `query_ids_cut` dit combien il y en avait de plus |
+| `protocol_version` | la révision MCP de la requête, telle que le client l'a déclarée (`2025-11-25`, `2026-07-28`), 16 caractères au plus |
+| `rpc_id` | l'identifiant JSON-RPC de la requête `tools/call`, tel que le client l'a envoyé, en ASCII imprimable, 64 caractères au plus : la clé de l'appel dans le journal du client, s'il en tient un. Déclaré, jamais vérifié |
+| `mcp_session` | les 16 premiers chiffres hexadécimaux du SHA-256 de l'identifiant de session MCP (`Mcp-Session-Id`, ou le `session_id` d'un message SSE), jamais l'identifiant lui-même, qui rattache une requête à une session ; vide en stdio et en streamable HTTP sans session (`MCP_STATELESS_HTTP=true`, la révision 2026-07-28) |
+| `token_id` | le `jti` du token, jamais le token ; vide sans token vérifié |
+| `sql_sha256` | le SHA-256 de l'instruction envoyée à Trino pour l'appelant. Un tool qui en envoie plusieurs garde la dernière qu'il a notée, celle qui a répondu à l'agent (l'agrégat de `profile_table`, l'échantillon de `describe_table`). Trino garde le texte, et un moteur de policies qui l'enregistre aussi : la même empreinte les joint |
+| `tables` | les tables nommées dans l'instruction, telle que le serveur l'a analysée, sans résolution des vues : une vue est nommée, pas les tables qu'elle lit. Pour les tables que Trino a vraiment lues, colonnes comprises, lisez l'event listener de Trino (`inputs_json`). `tables_cut`, juste après la liste, quand elle a été coupée |
+| `rows`, `truncated`, `truncated_reason` | les lignes ou éléments rendus ; si la réponse a été coupée, et pourquoi (`rows` ou `bytes`, seulement quand elle l'a été) |
+| `metadata_served` | les tables dont un fournisseur de catalogue a servi la description à l'appelant ; `metadata_served_cut` quand la liste a été coupée |
+| `audit_version` | `2` depuis 0.10.0 (0.9.0 écrivait la version 1 sans le dire) |
+| `instance`, `seq` | 12 chiffres hexadécimaux tirés au démarrage du processus, et le rang de la ligne dans ce processus, à partir de 1, toutes lignes d'audit comptées, refus compris. Un trou dans `seq` au sein d'une même `instance` est une ligne perdue entre le serveur et le stockage |
+| `transport` | `stdio`, `streamable-http` ou `sse` |
+| `line_cut` | seulement sur une ligne coupée à sa borne, voir plus bas |
 
-La ligne n'a aucun champ qui pourrait contenir le bearer ou le texte SQL. Ce qu'a fait un appel
-(le SHA-256 de son SQL, les tables, les lignes, si elles ont été coupées) est gardé dans son
-enregistrement pendant qu'il tourne (`akko_mcp_trino.audit.note`) ;
-[`fingerprint-audit`](modules.md#fingerprint-audit) l'ajoute à la ligne, après les champs du cœur.
-Chaque liste de l'enregistrement garde `MCP_AUDIT_MAX_NAMES` noms (200 par défaut) et compte les
-autres, une fois chacun, à coût constant : une recherche sur mille catalogs n'écrit jamais une
-ligne sans limite. Un champ qu'ajoute une extension ne prend jamais la place d'un champ du cœur :
-il est retiré et compté dans `extra_dropped`.
+La ligne n'a aucun champ qui pourrait contenir le bearer, le texte SQL, les arguments du tool ou une
+valeur lue. Chaque liste garde `MCP_AUDIT_MAX_NAMES` noms (200 par défaut) et compte les autres, une
+fois chacun, à coût constant : une recherche sur mille catalogs n'écrit jamais une ligne sans
+limite. Une ligne sérialisée ne dépasse jamais 15 000 octets, sous les 16 Kio au-delà desquels les
+runtimes de conteneurs coupent une ligne : au-delà, les noms de `metadata_served`, puis de `tables`,
+puis de `query_ids` sont retirés depuis la fin et comptés dans leur champ `_cut`, et `line_cut` vaut
+`true` ; une valeur n'est jamais coupée en deux. Un champ qu'ajoute une extension ne prend jamais la
+place d'un champ du cœur : il est retiré et compté dans `extra_dropped`.
+[`docs/audit-schema-v2.json`](../audit-schema-v2.json) est le schéma JSON d'une ligne, vérifié par les
+tests sur les lignes que le serveur écrit.
 
 ### Une requête refusée
 
 Chaque requête refusée avant qu'un tool ne tourne écrit une ligne, avec `"event":"refused"`, et
 compte dans `mcp_trino_request_refusals_total{reason}` : à la porte, et pour un appel de tool que
 les limites du serveur refusent (`busy`, `rate_limited`, voir
-[Configuration](configuration.md#appels-simultanés-et-limites-de-débit)). Des exemples de lignes, une
-requête sans token et un token signé par une autre clé :
+[Configuration](configuration.md#appels-simultanés-et-limites-de-débit)). Une ligne d'exemple, une
+requête sans token, la cinquième ligne de son processus :
 
 ```json
-{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
-{"ts":"2026-11-28T16:15:18.552Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"c5d29a3e7b1f4c08a6e2d9b3f1a7c845","reason":"bad_signature","status":401,"client_ip":"172.19.0.9","subject":"","client_id":""}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http"}
 ```
 
 | Champ | Sens |
@@ -207,6 +228,7 @@ requête sans token et un token signé par une autre clé :
 | `status` | le statut HTTP de la réponse ; `0` en stdio, et pour un appel de tool refusé par les limites du serveur, auquel il est répondu dans MCP |
 | `tool` | seulement pour un appel de tool refusé par les limites du serveur : le tool demandé |
 | `client_ip` | comme pour un appel |
+| `audit_version`, `instance`, `seq`, `transport` | comme pour un appel : un refus prend son numéro dans la même suite |
 | `subject`, `client_id` | ceux d'un token vérifié (un refus après le token, par une extension ou par le transport) ; vides sinon. Un token que le serveur n'a pas pu vérifier ne nomme personne, et aucun de ses claims n'est écrit |
 
 | Raison | Statut | Quand |
@@ -255,14 +277,14 @@ arrête la lecture au dernier proxy de confiance.
 |---|---|
 | tous les modes | `query_ids` de la ligne = `query_id` dans l'historique de Trino ; `trino_user` = le `user` de Trino ; `source` = `MCP_SERVER_NAME` ou `TRINO_SOURCE` |
 | avec `trino-tags` | chaque requête porte `request_id=<id>` et `tool=<tool>` dans ses client tags : le `request_id` de la ligne est dans les `clientTags` de Trino |
-| avec `fingerprint-audit` | `sql_sha256` = le SHA-256 du texte que garde Trino |
+| tous les modes, depuis 0.10.0 | `sql_sha256` = le SHA-256 du texte que garde Trino |
 
 Ce que Trino a gardé de l'appel ci-dessus, et d'un second appel de la même requête que Trino a
 refusé (`/v1/query`) :
 
 ```text
-20261128_161517_00302_qyb4k user=mcp-service source=trino-mcp clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FINISHED
-20261128_161518_00303_qyb4k user=mcp-service source=trino-mcp clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FAILED PERMISSION_DENIED
+20261128_161517_00302_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FINISHED
+20261128_161518_00303_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FAILED PERMISSION_DENIED
 ```
 
 En mode `service`, Trino voit `TRINO_USER` pour tous les appelants : le `subject` et le
@@ -298,7 +320,7 @@ longtemps que l'historique de Trino.
 | Réglage | Test (un poste, stdio, `service`) | Production (HTTP, la chart) |
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr gardé par l'hôte | `json`, lu par le collecteur du cluster |
-| `MCP_EXTENSIONS` | `fingerprint-audit,trino-tags` conseillés | `token-policy,fingerprint-audit,trino-tags` (`token-policy` quand le fournisseur d'identité donne des scopes) |
+| `MCP_EXTENSIONS` | `trino-tags` conseillé | `token-policy,trino-tags` (`token-policy` quand le fournisseur d'identité donne des scopes) |
 | `MCP_TRUSTED_PROXIES` | aucun | le contrôleur d'ingress ou le routeur ; la bordure pose `X-Request-Id` |
 | identité | `service`, annoncé au démarrage | `jwt` ou `impersonation`, porte stricte ; `service` seulement pour un compte technique nommé |
 | port de santé | aucun (stdio) | `networkPolicy.enabled: true`, `/metrics` ouvert à Prometheus seul |
@@ -309,7 +331,7 @@ Dans la chart, le profil de production s'écrit :
 ```yaml
 server:
   logFormat: json
-  extensions: [token-policy, fingerprint-audit, trino-tags]
+  extensions: [token-policy, trino-tags]
   trustedProxies: ["10.128.0.0/14"]   # les pods du routeur ou du contrôleur d'ingress
 networkPolicy:
   enabled: true

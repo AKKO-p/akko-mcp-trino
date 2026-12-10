@@ -371,8 +371,7 @@ dans `MCP_MAX_RESULT_BYTES` octets : un plan plus long est coupé et la réponse
 `"truncated": true` et `"truncated_reason": "bytes"`.
 
 La ligne d'audit de l'appel note les lignes rendues et `truncated`, pour l'échantillon et le plan aussi, et la raison, `rows` ou
-`bytes`, dans `truncated_reason` avec le module `fingerprint-audit` ; jamais les données ni
-l'instruction.
+`bytes`, dans `truncated_reason` ; jamais les données ni l'instruction.
 
 Les commentaires que Trino porte sur les tables et les colonnes, rendus par `describe_table`,
 `describe_schema` et `search_columns`, sont du texte qu'ont écrit les propriétaires des données.

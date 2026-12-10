@@ -4,7 +4,6 @@ and the comments Trino holds on tables and columns, which are text the data's ow
 import datetime as dt
 import decimal
 import json
-from dataclasses import replace
 
 from akko_mcp_trino.__main__ import check_config
 from akko_mcp_trino.audit import InMemoryAudit
@@ -222,21 +221,10 @@ def test_the_fingerprint_line_carries_the_reason_only_when_cut():
     assert "truncated_reason" not in plain
     assert "truncated_reason" in fingerprint_audit.FINGERPRINT_FIELDS
 
-    class Sink:
-        events: list = []
-
-        def record(self, event):
-            self.events.append(event)
-
-    sink = Sink()
-    audit = fingerprint_audit.FingerprintAudit(sink)
     mcp, memory = FakeMCP(), InMemoryAudit()
     register_query_tools(mcp, FakeClient(result=_wide(40)), audit=memory, max_result_bytes=5000)
     in_request(lambda: mcp.tools["execute_query"](SQL))
-    audit.record(memory.events[0])
-    assert sink.events[0].as_dict()["truncated_reason"] == "bytes"
-    audit.record(replace(memory.events[0], call=None))
-    assert "truncated_reason" not in sink.events[1].as_dict()
+    assert memory.events[0].as_dict()["truncated_reason"] == "bytes"
 
 
 def test_bound_result_is_the_whole_contract():

@@ -28,7 +28,7 @@ import uvicorn
 
 from . import OTEL_DROPPED, __version__
 from .app import build_asgi_app, run_stdio, transports_supported
-from .audit import LoggingAudit
+from .audit import AUDIT_VERSION, MAX_LINE_BYTES, LoggingAudit
 from .auth import accepted_audiences, build_auth
 from .config import (
     MAX_DESCRIBE_SCHEMA_TABLES,
@@ -191,8 +191,9 @@ def check_config(config: Config, *, strict: bool = False) -> int:
             if config.profile_budget_seconds() > 0
             else "none"
         ),
-        f"audit: up to {config.audit_max_names} names a list, the rest counted; refusals "
-        "audited; log lines "
+        f"audit: line version {AUDIT_VERSION}, numbered (instance, seq), at most "
+        f"{MAX_LINE_BYTES} bytes; up to {config.audit_max_names} names a list, the rest "
+        "counted; refusals audited; log lines "
         + ("JSON (MCP_LOG_FORMAT=json)" if config.log_format == "json" else config.log_format)
         + "; client address from "
         + _client_address_line(config),
@@ -260,7 +261,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
     metrics = Metrics()
-    audit = LoggingAudit()
+    audit = LoggingAudit(transport=config.transport)
 
     started: list[ContextSetup] = []
     closing: list[bool] = []

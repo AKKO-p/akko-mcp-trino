@@ -14,9 +14,19 @@ other exception as its class, and a tool names its own refusals with
 While it runs, a call keeps a record of what it did (``ToolCall``): the SHA-256
 of the SQL it ran for the caller, the tables that SQL names, the rows returned
 and whether they were cut, and the tables an extension served descriptions of.
-A tool, a plugin's included, says so with ``note(...)``. The core's line does
-not write that record; an extension may (``Extension.wrap_audit``), with the
-call and the principal the event carries.
+A tool, a plugin's included, says so with ``note(...)``. Since 0.10.0 the core's
+line writes that record, with the token id (``jti``), after the fields of 0.9:
+what a call did, never the data it read.
+
+The line of 0.10.0 is version 2 of the format (``audit_version``). ``LoggingAudit``
+numbers its lines (``seq``, from 1, every line of the process counted) under an id
+drawn when it is made (``instance``): a gap in ``seq`` within one ``instance`` is a line
+lost between the server and the store. A call's line also says what the MCP client
+declared of the request (``protocol_version``, ``rpc_id``, the JSON-RPC id), and the
+first 16 hexadecimal digits of the SHA-256 of its MCP session id (``mcp_session``),
+never the id. A serialized line never exceeds ``MAX_LINE_BYTES``: past it, the names
+of ``metadata_served``, then ``tables``, then ``query_ids`` are dropped from the end,
+counted in their ``_cut`` field, and ``line_cut`` says so; a value is never cut in two.
 
 A call may have a time budget (``bind_call(tool, budget_seconds)``): past its
 deadline, the Trino client starts no query for it and cancels the one running,
@@ -46,6 +56,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import secrets
 import threading
 import time
 from contextvars import ContextVar, Token
@@ -63,10 +74,25 @@ REFUSED = "refused"
 # The longest name and version of the MCP client a line keeps; the client declares them.
 MCP_CLIENT_NAME_CHARS = 64
 MCP_CLIENT_VERSION_CHARS = 32
+# The longest protocol revision and JSON-RPC id a line keeps; the client declares them too.
+PROTOCOL_VERSION_CHARS = 16
+RPC_ID_CHARS = 64
+# The version of the line's format: 1 for 0.9 (implicit), 2 since 0.10.0.
+AUDIT_VERSION = 2
+# The most bytes a serialized line may take. Container runtimes split a log line past 16 KiB
+# (CRI, Docker's json-file), and a collector that is not told to join them keeps two halves.
+MAX_LINE_BYTES = 15000
+# The lists a line too long loses first, from the end of each, in this order.
+CUT_ORDER = ("metadata_served", "tables", "query_ids")
+# The hexadecimal digits of the SHA-256 of an MCP session id that a line keeps.
+SESSION_DIGEST_CHARS = 16
 
 _current_request_id: ContextVar[str | None] = ContextVar("mcp_current_request_id", default=None)
 _current_client_ip: ContextVar[str] = ContextVar("mcp_current_client_ip", default="")
 _current_mcp_client: ContextVar[str] = ContextVar("mcp_current_mcp_client", default="")
+# The protocol revision and the JSON-RPC id of the MCP request being handled.
+_current_rpc: ContextVar[tuple[str, str]] = ContextVar("mcp_current_rpc", default=("", ""))
+_current_mcp_session: ContextVar[str] = ContextVar("mcp_current_mcp_session", default="")
 
 
 def utc_now() -> str:
@@ -130,6 +156,57 @@ def reset_current_mcp_client(token: Token) -> None:
     _current_mcp_client.reset(token)
 
 
+def rpc_label(value: Any) -> str:
+    """A JSON-RPC id as a line keeps it: its text (an id is a string or a number), printable
+    ASCII only, at most ``RPC_ID_CHARS`` characters; nothing for no id (a notification)."""
+    if value is None or isinstance(value, bool):
+        return ""
+    return _declared(value if isinstance(value, str) else str(value), RPC_ID_CHARS)
+
+
+def current_rpc() -> tuple[str, str]:
+    """The protocol revision and the JSON-RPC id of the current MCP request, as the client
+    declared them and a line keeps them; empty outside one."""
+    return _current_rpc.get()
+
+
+def set_current_rpc(protocol_version: Any, rpc_id: Any) -> Token:
+    """Bind the revision and the id of the MCP request being handled; returns the token."""
+    return _current_rpc.set(
+        (_declared(protocol_version, PROTOCOL_VERSION_CHARS), rpc_label(rpc_id))
+    )
+
+
+def reset_current_rpc(token: Token) -> None:
+    """Clear what ``set_current_rpc`` bound."""
+    _current_rpc.reset(token)
+
+
+def session_digest(session_id: str) -> str:
+    """What a line keeps of an MCP session id: the first ``SESSION_DIGEST_CHARS`` hexadecimal
+    digits of its SHA-256, never the id, which joins a request to a session; nothing for
+    none."""
+    if not session_id:
+        return ""
+    return hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:SESSION_DIGEST_CHARS]
+
+
+def current_mcp_session() -> str:
+    """The digest of the MCP session of the current HTTP request (``session_digest``), or
+    empty: over stdio, and over streamable HTTP without a session."""
+    return _current_mcp_session.get()
+
+
+def set_current_mcp_session(session_id: str) -> Token:
+    """Bind the digest of the request's MCP session id; returns the token for reset."""
+    return _current_mcp_session.set(session_digest(session_id))
+
+
+def reset_current_mcp_session(token: Token) -> None:
+    """Clear what ``set_current_mcp_session`` bound."""
+    _current_mcp_session.reset(token)
+
+
 def current_request_id() -> str | None:
     """The request id of the current request, or None outside a request."""
     return _current_request_id.get()
@@ -188,6 +265,25 @@ CORE_FIELDS = frozenset(
         "reason",
         "status",
         "extra_dropped",
+        # Since 0.10.0: what the call did, the request as the client declared it, and the
+        # numbering of the lines.
+        "protocol_version",
+        "rpc_id",
+        "mcp_session",
+        "token_id",
+        "sql_sha256",
+        "tables",
+        "tables_cut",
+        "rows",
+        "truncated",
+        "truncated_reason",
+        "metadata_served",
+        "metadata_served_cut",
+        "audit_version",
+        "instance",
+        "seq",
+        "transport",
+        "line_cut",
     }
 )
 
@@ -212,6 +308,13 @@ class AuditEvent:
     user Trino saw for the queries of the call (empty when it ran none); ``query_ids`` are
     the ids Trino gave them, in order, and ``query_ids_cut`` how many more there were.
 
+    Since 0.10.0 the line says what the call did: ``token_id`` (the token's ``jti``, never the
+    token), ``sql_sha256`` (the last statement sent for the caller), ``tables`` (named in it,
+    not resolved through views), ``rows``, ``truncated`` and why (``truncated_reason``), and
+    ``metadata_served``; and what the client declared of the request: ``protocol_version``,
+    ``rpc_id``, and ``mcp_session``, a digest of its session id. ``AuditEvent.of_call`` fills
+    them from the record of a call.
+
     ``extra`` holds the fields an extension adds to the line. ``call`` (what the
     call did) and ``principal`` (who it was) are there for an extension to read;
     neither is written as such."""
@@ -233,9 +336,43 @@ class AuditEvent:
     trino_user: str = ""
     query_ids: tuple[str, ...] = ()
     query_ids_cut: int = 0
+    protocol_version: str = ""
+    rpc_id: str = ""
+    mcp_session: str = ""
+    token_id: str = ""
+    sql_sha256: str = ""
+    tables: tuple[str, ...] = ()
+    tables_cut: int = 0
+    rows: Optional[int] = None
+    truncated: bool = False
+    truncated_reason: str = ""
+    metadata_served: tuple[str, ...] = ()
+    metadata_served_cut: int = 0
+
+    @staticmethod
+    def of_call(call: Optional["ToolCall"], principal: Any) -> dict[str, Any]:
+        """The fields of a line that say what ``call`` did, and the id of ``principal``'s
+        token, as keyword arguments of an ``AuditEvent``: empty without either."""
+        fields: dict[str, Any] = {
+            "token_id": getattr(principal, "token_id", "") if principal is not None else ""
+        }
+        if call is not None:
+            fields.update(
+                sql_sha256=call.sql_sha256,
+                tables=tuple(call.tables),
+                tables_cut=call.tables_cut,
+                rows=call.rows,
+                truncated=call.truncated,
+                truncated_reason=call.truncated_reason,
+                metadata_served=tuple(call.metadata_served),
+                metadata_served_cut=call.metadata_served_cut,
+            )
+        return fields
 
     def core_dict(self) -> dict:
-        """The core's fields of the line, in order; ``query_ids_cut`` only when ids were cut."""
+        """The core's fields of the line, in order: those of 0.9, then those of 0.10.0. A
+        ``_cut`` count only when a list was cut, ``truncated_reason`` only when an answer
+        was."""
         line: dict[str, Any] = {
             "ts": self.ts,
             "event": TOOL_CALL,
@@ -254,6 +391,23 @@ class AuditEvent:
         }
         if self.query_ids_cut:
             line["query_ids_cut"] = self.query_ids_cut
+        line.update(
+            protocol_version=self.protocol_version,
+            rpc_id=self.rpc_id,
+            mcp_session=self.mcp_session,
+            token_id=self.token_id,
+            sql_sha256=self.sql_sha256,
+            tables=list(self.tables),
+        )
+        if self.tables_cut:
+            line["tables_cut"] = self.tables_cut
+        line.update(
+            rows=self.rows, truncated=self.truncated, metadata_served=list(self.metadata_served)
+        )
+        if self.metadata_served_cut:
+            line["metadata_served_cut"] = self.metadata_served_cut
+        if self.truncated_reason:
+            line["truncated_reason"] = self.truncated_reason
         return line
 
     def as_dict(self) -> dict:
@@ -474,18 +628,83 @@ class InMemoryAudit:
         self.events.append(event)
 
 
+def _dumps(value: Any) -> str:
+    """Compact JSON, as a line is written."""
+    return json.dumps(value, separators=(",", ":"))
+
+
+# Room kept below the bound while names are dropped, for the `_cut` counts and `line_cut` that
+# the line gains: three counts of up to 32 bytes each and the flag.
+_CUT_ROOM = 128
+
+
+def bounded_line(line: dict, limit: int = MAX_LINE_BYTES) -> dict:
+    """``line`` whole when its JSON takes ``limit`` bytes or fewer; else a copy without the
+    last names of ``metadata_served``, then of ``tables``, then of ``query_ids``, until it
+    fits: each list counts what it lost in its ``_cut`` field, added to what the record had
+    already cut, and ``line_cut`` is true. A value is never cut in two; a line whose other
+    fields are past the bound alone keeps them, with its lists emptied."""
+    size = len(_dumps(line).encode("utf-8"))
+    if size <= limit:
+        return line
+    line = dict(line)
+    target = limit - _CUT_ROOM
+    for key in CUT_ORDER:
+        names = line.get(key)
+        if not isinstance(names, list) or not names or size <= target:
+            continue
+        kept = list(names)
+        while kept and size > target:
+            size -= len(_dumps(kept.pop()).encode("utf-8")) + (1 if kept else 0)
+        line[key] = kept
+        line[f"{key}_cut"] = line.get(f"{key}_cut", 0) + len(names) - len(kept)
+    line["line_cut"] = True  # last, after any `_cut` count the cut added
+    return line
+
+
 class LoggingAudit:
     """Writes one JSON line per event to a logger (``mcp.audit`` by default).
 
     The line is the message; the same fields go with the log record as ``audit``, so that
     the JSON log format (``MCP_LOG_FORMAT=json``, see `akko_mcp_trino.logs`) writes them as
-    the fields of its own line rather than as a string inside it."""
+    the fields of its own line rather than as a string inside it.
 
-    def __init__(self, logger: logging.Logger | None = None) -> None:
-        """Use ``logger``, or the ``mcp.audit`` logger."""
+    Every line ends with ``audit_version``, ``instance`` (12 hexadecimal digits drawn when the
+    sink is made, one per process in the server), ``seq`` (the rank of the line, from 1) and
+    ``transport``; the lines are written in the order of their ``seq``. A line past
+    ``max_bytes`` is cut (``bounded_line``)."""
+
+    def __init__(
+        self,
+        logger: logging.Logger | None = None,
+        *,
+        transport: str = "",
+        max_bytes: int = MAX_LINE_BYTES,
+    ) -> None:
+        """Use ``logger``, or the ``mcp.audit`` logger; ``transport`` is the server's
+        (``MCP_TRANSPORT``)."""
         self._log = logger or logging.getLogger("mcp.audit")
+        self.instance = secrets.token_hex(6)
+        self.transport = transport
+        self._max_bytes = max_bytes
+        self._seq = 0
+        self._lock = threading.Lock()
+
+    @property
+    def last_seq(self) -> int:
+        """The ``seq`` of the last line written, 0 before the first."""
+        return self._seq
 
     def record(self, event: Any) -> None:
-        """Log the event as one compact JSON line."""
+        """Log the event as one compact JSON line, numbered."""
         line = event.as_dict()
-        self._log.info(json.dumps(line, separators=(",", ":")), extra={"audit": line})
+        with self._lock:
+            self._seq += 1
+            line.update(
+                audit_version=AUDIT_VERSION,
+                instance=self.instance,
+                seq=self._seq,
+                transport=self.transport,
+            )
+            line = bounded_line(line, self._max_bytes)
+            self._log.info(_dumps(line), extra={"audit": line})

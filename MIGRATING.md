@@ -1,5 +1,23 @@
 # Migrating
 
+## From 0.9.0 to 0.10.0
+
+Nothing is removed. A reader of the audit line of 0.9.0 reads the same fields, with the same
+names, types, values and order; the line is longer, and some fields are new:
+
+- **Longer lines, by default.** The fields of `fingerprint-audit` are the core's: `token_id`,
+  `sql_sha256`, `tables`, `rows`, `truncated`, `metadata_served` (and `truncated_reason`,
+  `tables_cut`, `metadata_served_cut` when they apply). A line of a simple call goes from about
+  450 to about 1 100 bytes. Size the audit index for it.
+- **New fields at the end of every line.** `protocol_version`, `rpc_id`, `mcp_session` for a
+  call; `audit_version` (`2`), `instance`, `seq`, `transport` for every line, a refusal's
+  included; `line_cut` on a line cut to its bound of 15 000 bytes. A reader with a closed schema
+  must accept them, and `audit_version: 2`: `docs/audit-schema-v2.json` is the schema.
+- **`fingerprint-audit`.** Still accepted in `MCP_EXTENSIONS`; it adds nothing. Remove it when
+  convenient; nothing changes either way.
+- **An extension's audit field** named like one of the new core fields is dropped and counted in
+  `extra_dropped`, as for the fields of 0.9.0.
+
 ## From 0.8.7 to 0.9.0
 
 Nothing is removed. A reader of the audit line of 0.8 reads the same fields, with the same

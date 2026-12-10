@@ -3,7 +3,8 @@
 **English** · [Français](../fr/modules.md)
 
 The core ships three modules: `token-policy`, `fingerprint-audit` and `trino-tags`. Each is off
-until `MCP_EXTENSIONS` names it (comma-separated). In code, a module is an extension
+until `MCP_EXTENSIONS` names it (comma-separated). Since 0.10.0, `fingerprint-audit` is an alias
+that adds nothing: the core writes its fields. In code, a module is an extension
 (`akko_mcp_trino.extensions.Extension`), loaded like any other.
 
 The order in `MCP_EXTENSIONS` matters when two modules or extensions touch the same thing:
@@ -65,55 +66,19 @@ The protected resource metadata names the scope:
 Here are the claims, by identity provider:
 
 - Keycloak: the defaults (`MCP_JWT_CLIENT_CLAIMS=azp,client_id`, `MCP_JWT_SCOPE_CLAIMS=scope`), tested by the integration suite.
-- Entra ID: `MCP_JWT_SCOPE_CLAIMS=scp`; the client is in `azp` or `appid` depending on the token version, so check one of your tokens. Not covered by the integration suite.
-- Okta: `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Not covered by the integration suite.
+- Entra ID: `MCP_JWT_SCOPE_CLAIMS=scp`; the client is in `azp` or `appid` depending on the token version, so check one of your tokens. Not tested live.
+- Okta: `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Not tested live.
 
 ## fingerprint-audit
 
-This module adds to the audit line what the call did, after the core's fields (see
-[Audit and logs](operations.md#a-tool-call)), in this order: `token_id` (the token's `jti`, never
-the token), `sql_sha256`, `tables`, `rows`, `truncated`, `metadata_served` (the tables whose data
-catalog description reached the caller). The SQL text still has no field. When an answer was cut,
-`truncated_reason` (`rows` or `bytes`) follows `metadata_served`, and is absent otherwise.
+Since 0.10.0 this module is an alias that adds nothing. Up to 0.9.0 it added to the audit line
+what the call did: `token_id`, `sql_sha256`, `tables`, `rows`, `truncated`, `metadata_served`
+and `truncated_reason`. The core's line now carries these fields itself, by default, with the
+same names and meanings: see [A tool call](operations.md#a-tool-call). The name stays accepted
+in `MCP_EXTENSIONS`, so that no configuration breaks, and `--check` says that it does nothing:
 
-`sql_sha256` is the SHA-256 of the statement sent to Trino for the caller. A tool that sends
-several keeps the last one it noted, the one that answered the agent (the aggregate of
-`profile_table`, the sample of `describe_table`). Trino's query history keeps the text, and a
-policy engine that records it gets the same digest: use the digest to join them.
-
-Each list keeps `MCP_AUDIT_MAX_NAMES` names. Past them, `tables_cut` or `metadata_served_cut`,
-right after the list, says how many more there were, each counted once. A field that another
-extension adds to the line never overwrites one of these: it is dropped and counted in
-`extra_dropped`. The server wraps the audit in the order of `MCP_EXTENSIONS`, each wrapper around
-the one before, so name `fingerprint-audit` before any other extension that wraps the audit.
-
-Here is the line of an `execute_query` call (`service` mode behind a token check, with
-`trino-tags` too, `MCP_LOG_FORMAT=json`), without its `level` and `logger` and put on several
-lines:
-
-```json
-{
-  "ts": "2026-11-28T16:15:18.261Z",
-  "event": "tool_call",
-  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
-  "tool": "execute_query",
-  "subject": "alice",
-  "client_id": "reporting-agent",
-  "mcp_client": "mcp/0.1.0",
-  "client_ip": "198.51.100.7",
-  "identity_mode": "service",
-  "trino_user": "mcp-service",
-  "ok": true,
-  "error": "",
-  "duration_ms": 1278,
-  "query_ids": ["20261128_161517_00302_qyb4k"],
-  "token_id": "jti-0001",
-  "sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",
-  "tables": ["tpch.tiny.nation"],
-  "rows": 3,
-  "truncated": false,
-  "metadata_served": []
-}
+```text
+fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line carries token_id, sql_sha256, tables, rows, truncated and metadata_served
 ```
 
 ## trino-tags

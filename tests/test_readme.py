@@ -314,16 +314,16 @@ def test_the_readme_says_what_the_context_of_a_catalogue_serves_and_under_which_
     assert "seulement de celles que l'appelant peut aussi" not in flat
 
 
-# An example of each module, quoted by the modules page of both languages.
+# What a real run of the integration suite showed, quoted by the modules page of both
+# languages, one per module.
 _MODULE_EXAMPLES = [
     "MCP_REQUIRED_SCOPES=data:query",
     'WWW-Authenticate: Bearer resource_metadata="http://mcp-scoped:3000/.well-known/'
     'oauth-protected-resource/mcp", error="insufficient_scope", scope="data:query"',
     '"scopes_supported": ["data:query"]',
-    # The fingerprint of an execute_query call (service mode), in JSON lines.
-    '"token_id": "jti-0001",',
-    '"sql_sha256": "047c266c14197de8cb2a77b806c37d62a5f3dd8459328cd67a2c8691b79433f2",',
-    '"query_ids": ["20261128_161517_00302_qyb4k"],',
+    # fingerprint-audit, an alias since 0.10.0: what --check says of it.
+    "fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line carries "
+    "token_id, sql_sha256, tables, rows, truncated and metadata_served",
     "X-Trino-Client-Tags: request_id=req-docs-0001,tool=execute_query",
     "20261106_173554_00003_ppe7v  [global, agents]     trino-mcp",
     "`integration/compose.yaml`",
@@ -331,14 +331,12 @@ _MODULE_EXAMPLES = [
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_each_readme_quotes_an_example_of_each_module(language):
+def test_each_readme_quotes_a_real_example_of_each_module(language):
     text = doc(language, "modules")
     assert [e for e in _MODULE_EXAMPLES if e not in text] == []
-    assert (
-        text.count("Not covered by the integration suite")
-        + text.count("Non couvert par la suite d'intégration")
-        == 2
-    ), "Entra ID, Okta"
+    assert text.count("Not tested live") + text.count("Non testé en conditions réelles") == 2, (
+        "Entra ID, Okta"
+    )
 
 
 def _sections(path):

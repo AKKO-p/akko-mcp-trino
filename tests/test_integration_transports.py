@@ -569,3 +569,91 @@ def test_the_real_transport_audits_each_refusal_and_the_call_says_who_and_which_
     assert token not in json.dumps([e.as_dict() for e in sink.events])
     body = metrics.render()[0].decode()
     assert 'mcp_trino_request_refusals_total{reason="host_not_allowed"} 1.0' in body
+
+
+# ---- the audit line of 0.10.0 over the real SDK: revision, JSON-RPC id, session digest
+
+
+def _audited_server(transport: str, stateless: bool):
+    """A served server whose audit is kept in memory; returns its url, audit and server."""
+    import akko_mcp_trino.trino_client as tc
+    from akko_mcp_trino.audit import InMemoryAudit
+
+    port = _free_port()
+    cfg = _config(transport, port)
+    cfg = Config(**{**cfg.__dict__, "stateless_http": stateless})
+    audit = InMemoryAudit()
+    mcp, _ = build_server(cfg, audit=audit)
+    provider = auth.JwksJwtAuth(
+        cfg.jwks_url, cfg.oidc_issuer, cfg.oidc_audience, jwks_client=_FakeJwks()
+    )
+    app = build_asgi_app(cfg, mcp, auth_provider=provider, audit=audit)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    threading.Thread(target=server.run, daemon=True).start()
+    for _ in range(100):
+        if server.started:
+            break
+        time.sleep(0.05)
+    assert tc.trino.dbapi.connect is _fake_connect
+    path = "/sse" if transport == "sse" else "/mcp"
+    return f"http://127.0.0.1:{port}{path}", audit, server
+
+
+@pytest.mark.parametrize(
+    "transport, stateless, modern",
+    [
+        ("streamable-http", False, False),  # 2025-11-25, a session
+        ("streamable-http", True, False),  # 2025-11-25, no session
+        ("streamable-http", True, True),  # 2026-07-28, no session by design
+        ("sse", False, False),  # 2025-11-25, the SSE session
+    ],
+)
+def test_a_call_line_names_the_revision_the_json_rpc_id_and_a_digest_of_the_session(
+    monkeypatch, transport, stateless, modern
+):
+    import akko_mcp_trino.trino_client as tc
+    from akko_mcp_trino.audit import session_digest
+
+    monkeypatch.setattr(tc.trino.dbapi, "connect", _fake_connect)
+    url, audit, server = _audited_server(transport, stateless)
+    headers = {"Authorization": f"Bearer {_token('alice')}"}
+
+    sessions: list[str] = []
+
+    async def kept(response):
+        sessions.append(response.headers.get("mcp-session-id", ""))
+
+    def opened():
+        if transport == "sse":
+            return sse_client(url, headers=headers)
+        http = create_mcp_http_client(headers=headers)
+        http.event_hooks["response"].append(kept)
+        return streamable_http_client(url, http_client=http)
+
+    async def go():
+        async with opened() as streams:
+            async with ClientSession(streams[0], streams[1]) as s:
+                if modern:
+                    await s.discover()
+                else:
+                    await s.initialize()
+                await s.call_tool("execute_query", {"sql": "SELECT 1"})
+                return s.protocol_version
+
+    try:
+        revision = anyio.run(go)
+        session_id = next((sent for sent in sessions if sent), "")
+    finally:
+        server.should_exit = True
+    [line] = [e.as_dict() for e in audit.events]
+    assert line["protocol_version"] == revision
+    assert revision == ("2026-07-28" if modern else "2025-11-25")
+    assert line["rpc_id"].isdigit(), line["rpc_id"]
+    assert line["token_id"] == "j-alice" and line["sql_sha256"]
+    if transport == "sse":
+        assert len(line["mcp_session"]) == 16
+    elif stateless:
+        assert line["mcp_session"] == ""
+    else:
+        assert line["mcp_session"] == session_digest(session_id)
+        assert session_id not in json.dumps(line)

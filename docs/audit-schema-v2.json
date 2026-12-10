@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/audit-schema-v2.json",
+  "title": "akko-mcp-trino audit line, version 2",
+  "description": "One line of the mcp.audit logger, as akko-mcp-trino 0.10.0 writes it: a tool call or a request refused before any tool ran. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the token or a value read.",
+  "type": "object",
+  "required": ["ts", "event", "request_id", "audit_version", "instance", "seq", "transport"],
+  "properties": {
+    "ts": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"},
+    "level": {"type": "string"},
+    "logger": {"type": "string"},
+    "event": {"enum": ["tool_call", "refused"]},
+    "request_id": {"type": "string", "maxLength": 128},
+    "tool": {"type": "string"},
+    "subject": {"type": "string"},
+    "client_id": {"type": "string"},
+    "mcp_client": {"type": "string", "maxLength": 97},
+    "client_ip": {"type": "string"},
+    "identity_mode": {"type": "string"},
+    "trino_user": {"type": "string"},
+    "ok": {"type": "boolean"},
+    "error": {"type": "string"},
+    "duration_ms": {"type": "integer", "minimum": 0},
+    "query_ids": {"type": "array", "items": {"type": "string"}},
+    "query_ids_cut": {"type": "integer", "minimum": 1},
+    "reason": {"type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$"},
+    "status": {"type": "integer", "minimum": 0},
+    "extra_dropped": {"type": "integer", "minimum": 1},
+    "protocol_version": {"type": "string", "maxLength": 16},
+    "rpc_id": {"type": "string", "maxLength": 64},
+    "mcp_session": {"type": "string", "pattern": "^([0-9a-f]{16})?$"},
+    "token_id": {"type": "string"},
+    "sql_sha256": {"type": "string", "pattern": "^([0-9a-f]{64})?$"},
+    "tables": {"type": "array", "items": {"type": "string"}},
+    "tables_cut": {"type": "integer", "minimum": 1},
+    "rows": {"type": ["integer", "null"], "minimum": 0},
+    "truncated": {"type": "boolean"},
+    "truncated_reason": {"enum": ["rows", "bytes"]},
+    "metadata_served": {"type": "array", "items": {"type": "string"}},
+    "metadata_served_cut": {"type": "integer", "minimum": 1},
+    "audit_version": {"const": 2},
+    "instance": {"type": "string", "pattern": "^[0-9a-f]{12}$"},
+    "seq": {"type": "integer", "minimum": 1},
+    "transport": {"enum": ["", "stdio", "streamable-http", "sse"]},
+    "line_cut": {"const": true}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"event": {"const": "tool_call"}}},
+      "then": {
+        "required": [
+          "tool", "subject", "client_id", "mcp_client", "client_ip", "identity_mode",
+          "trino_user", "ok", "error", "duration_ms", "query_ids", "protocol_version", "rpc_id",
+          "mcp_session", "token_id", "sql_sha256", "tables", "rows", "truncated",
+          "metadata_served"
+        ]
+      }
+    },
+    {
+      "if": {"properties": {"event": {"const": "refused"}}},
+      "then": {"required": ["reason", "status", "client_ip", "subject", "client_id"]}
+    }
+  ],
+  "not": {
+    "anyOf": [
+      {"required": ["sql"]},
+      {"required": ["query"]},
+      {"required": ["token"]},
+      {"required": ["authorization"]},
+      {"required": ["arguments"]},
+      {"required": ["result"]}
+    ]
+  }
+}

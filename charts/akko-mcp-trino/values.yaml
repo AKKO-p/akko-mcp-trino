@@ -102,8 +102,8 @@ server:
   # Name announced to MCP hosts (MCP_SERVER_NAME); empty keeps the server's default.
   name: ""
   # Registrars of extra tools (MCP_TOOL_PLUGINS) and extensions (MCP_EXTENSIONS) installed
-  # in the image. The public image ships the modules token-policy, fingerprint-audit and
-  # trino-tags, and no tool plugin.
+  # in the image. The public image ships the modules token-policy, fingerprint-audit (an alias
+  # since 0.10.0, which adds nothing) and trino-tags, and no tool plugin.
   toolPlugins: []
   extensions: []
   # The built-in tools exposed: the groups of `toolsets` (MCP_TOOLSETS; null keeps every
