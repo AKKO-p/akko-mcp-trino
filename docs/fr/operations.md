@@ -130,7 +130,7 @@ collecteur dit encore quand elle a été écrite. Une version mineure ultérieur
 
 ### Un appel de tool
 
-Chaque appel de tool, ceux des plugins compris, écrit une ligne. En voici une réelle, en `json`,
+Chaque appel de tool, ceux des plugins compris, écrit une ligne. En voici une, en `json`,
 en mode `jwt`, venue d'un client de la révision 2025-11-25 sans session (le défaut), dont le SDK
 a mis le `traceparent` de son span dans le `_meta` de l'appel, mise sur plusieurs lignes pour la
 lecture (le serveur l'écrit sur une seule). Les champs jusqu'à `query_ids` sont ceux de 0.9.0, dans le même ordre ; les autres sont
@@ -138,36 +138,36 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
 
 ```json
 {
-  "ts": "2026-12-09T21:51:01.776Z",
+  "ts": "2026-11-28T16:15:17.269Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "trace-pr4-meta",
+  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "mcp-host",
+  "client_id": "reporting-agent",
   "mcp_client": "",
-  "client_ip": "172.22.0.10",
+  "client_ip": "198.51.100.7",
   "identity_mode": "jwt",
   "trino_user": "alice",
   "ok": true,
   "error": "",
   "duration_ms": 136,
-  "query_ids": ["20261209_215101_00020_5k9wj"],
+  "query_ids": ["20261128_161517_00302_qyb4k"],
   "protocol_version": "2025-11-25",
   "rpc_id": "2",
   "mcp_session": "",
   "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
   "parent_span_id": "00f067aa0ba902b7",
   "trace_origin": "client",
-  "token_id": "onrtro:b36d4269-d0af-f837-118a-6157e4e8ac6d",
-  "sql_sha256": "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff",
+  "token_id": "jti-0001",
+  "sql_sha256": "f0359bcef53a8cf104088dca1e2a2ff02ef3c9a2cbd35210117e0e02dce5b93c",
   "tables": ["tpch.tiny.nation"],
   "rows": 25,
   "truncated": false,
   "metadata_served": [],
   "audit_version": 2,
-  "instance": "84b24d5dc4d6",
+  "instance": "3c9e1f7a2b64",
   "seq": 6,
   "transport": "streamable-http"
 }
@@ -217,11 +217,11 @@ tests sur les lignes que le serveur écrit.
 Chaque requête refusée avant qu'un tool ne tourne écrit une ligne, avec `"event":"refused"`, et
 compte dans `mcp_trino_request_refusals_total{reason}` : à la porte, et pour un appel de tool que
 les limites du serveur refusent (`busy`, `rate_limited`, voir
-[Configuration](configuration.md#appels-simultanés-et-limites-de-débit)). Une ligne réelle, une
+[Configuration](configuration.md#appels-simultanés-et-limites-de-débit)). Une ligne d'exemple, une
 requête sans token, la cinquième ligne de son processus :
 
 ```json
-{"ts":"2026-12-09T21:01:57.412Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"trace-pr1-refused","reason":"missing_token","status":401,"client_ip":"172.22.0.9","subject":"","client_id":"","audit_version":2,"instance":"418e01530521","seq":5,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http"}
 ```
 
 | Champ | Sens |
@@ -272,16 +272,16 @@ Chaque processus ouvre son audit par une ligne `server_start`, `seq` 0, au momen
 le ferme par une ligne `server_stop`. Entre les deux viennent ses appels et ses refus, numérotés à
 partir de 1. Un auditeur y lit quelle version et quels réglages ont servi un appel (même
 `instance`), et un stockage distingue une ligne perdue de la fin d'un processus : `last_seq` est
-le `seq` de la ligne qui précède l'arrêt. Des lignes réelles, le serveur jwt de la preuve, qui a
+le `seq` de la ligne qui précède l'arrêt. Des lignes d'exemple, un serveur jwt qui a
 répondu à quatre appels et refusé une requête, arrêté par SIGTERM :
 
 ```json
-{"ts":"2026-12-09T21:35:03.292Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.9.0","build":"23bbc4282b30572c5e018c83d70000c8491ed164","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"810ceb081b7f032b553a54a977cdb22ba323e67973ca5b6325325dde255220ae","audit_version":2,"instance":"c8a4d9a8fabf","seq":0,"transport":"streamable-http"}
-{"ts":"2026-12-09T21:35:22.248Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":18.956,"calls":4,"last_seq":5,"audit_version":2,"instance":"c8a4d9a8fabf","seq":6,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
 ```
 
-Redémarré avec `TRINO_MAX_ROWS=7`, le processus suivant a écrit `instance` `bcba4afd9481`,
-`limits.max_rows` 7 et un autre `config_sha256` (`014d8bb30aaa52df...`).
+Redémarré avec `TRINO_MAX_ROWS=7`, le processus suivant écrit `instance` `6f18a3d2c7e0`,
+`limits.max_rows` 7 et un autre `config_sha256` (`a93e51c07d2b84f6...`).
 
 | Champ | Sens |
 |---|---|
