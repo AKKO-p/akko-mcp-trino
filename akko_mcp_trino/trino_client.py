@@ -69,6 +69,7 @@ import trino.auth
 import trino.constants
 from urllib3.exceptions import InsecureRequestWarning
 
+from . import spans
 from .audit import ToolCall, current_call, note, sql_digest, time_allowed
 from .config import Config
 from .identity import current_bearer
@@ -537,12 +538,17 @@ class TrinoClient:
             _probing.reset(token)
 
     def _connect(
-        self, user: Optional[str] = None, connection: Optional[tuple] = None, budget: float = 0.0
+        self,
+        user: Optional[str] = None,
+        connection: Optional[tuple] = None,
+        budget: float = 0.0,
+        trace: Optional[dict[str, str]] = None,
     ) -> tuple[Any, Optional[str]]:
         """A connection for one query run for ``user``, and the Trino user it sends (None:
         Trino names the user it authenticated). With a ``budget`` above 0, one request to
         Trino waits at most that budget, and the client makes only the attempts that fit in
-        it: every attempt at a Trino that does not answer ends within the budget."""
+        it: every attempt at a Trino that does not answer ends within the budget. ``trace``,
+        when given, holds the ``traceparent`` of the query's span, sent along."""
         cfg = self._config
         request_timeout, attempts = cfg.trino_request_timeout, _ATTEMPTS
         if budget > 0:
@@ -566,7 +572,7 @@ class TrinoClient:
             max_attempts=attempts,
             source=cfg.trino_source or cfg.server_name,
             client_tags=tags or None,
-            http_headers=call_headers(cfg),
+            http_headers={**call_headers(cfg), **(trace or {})},
         ), trino_user
 
     def _time_budget(self, timeout: float = 0.0) -> tuple[float, Optional[ToolCall]]:
@@ -692,21 +698,20 @@ class TrinoClient:
         if any(c is not None and c.is_set() for c in (cancel, stopping)):
             raise QueryCancelled("the query was cancelled before it started")
         budget, call = self._time_budget(timeout)
-        conn, sent = self._connect(user, connection, budget)
-        text = commented(self._config, sql)
-        # The statement the tool noted for the caller is now the text sent, comment included.
-        if text != sql and running is not None and running.sql_sha256 == sql_digest(sql):
-            note(sql=text)
-        cursor = conn.cursor()
-        try:
-            rows = self._fetch(cursor, text, params, limit + 1, budget, call, cancel, stopping)
-        finally:
-            # The call's record keeps the id Trino gave the query, failed or not, and the
-            # user Trino saw: the one sent, or, when none was (oauth2), the one it named.
-            query_id = getattr(cursor, "query_id", None)
-            note(
-                query_id=query_id if isinstance(query_id, str) else None,
-                trino_user=sent or user,
+        # A span for a query of a tool call, never for a readiness probe; it names the table
+        # of the statement the tool noted for the caller, when this query runs it and it
+        # names one table only.
+        traced = running is not None and _probing.get() is None
+        table = None
+        if (
+            running is not None
+            and running.sql_sha256 == sql_digest(sql)
+            and len(running.tables) == 1
+        ):
+            table = running.tables[0]
+        with spans.trino_span(self._config, sql, table, traced=traced) as span:
+            rows, cursor = self._send(
+                sql, user, params, limit, budget, call, connection, cancel, span
             )
         truncated = len(rows) > limit
         if truncated:
@@ -721,6 +726,49 @@ class TrinoClient:
             "row_count": len(rows),
             "truncated": truncated,
         }
+
+    def _send(
+        self,
+        sql: str,
+        user: Optional[str],
+        params: Any,
+        limit: int,
+        budget: float,
+        call: Optional[ToolCall],
+        connection: Optional[tuple],
+        cancel: Optional[Cancellation],
+        span: Optional[spans.TrinoSpan],
+    ) -> tuple[list, Any]:
+        """Send ``sql`` and read up to ``limit`` + 1 rows: the rows and the cursor. ``span``,
+        when given, sends Trino its ``traceparent`` and records how the query ended."""
+        running = current_call()
+        stopping = running.cancellation if running is not None else None
+        conn, sent = self._connect(
+            user, connection, budget, span.headers if span is not None else None
+        )
+        text = commented(self._config, sql)
+        # The statement the tool noted for the caller is now the text sent, comment included.
+        if text != sql and running is not None and running.sql_sha256 == sql_digest(sql):
+            note(sql=text)
+        cursor = conn.cursor()
+        rows: Optional[list] = None
+        failure: Optional[BaseException] = None
+        try:
+            rows = self._fetch(cursor, text, params, limit + 1, budget, call, cancel, stopping)
+        except BaseException as exc:
+            failure = exc
+            raise
+        finally:
+            # The call's record keeps the id Trino gave the query, failed or not, and the
+            # user Trino saw: the one sent, or, when none was (oauth2), the one it named.
+            query_id = getattr(cursor, "query_id", None)
+            note(
+                query_id=query_id if isinstance(query_id, str) else None,
+                trino_user=sent or user,
+            )
+            if span is not None:
+                span.ended(query_id, None if rows is None else min(len(rows), limit), failure)
+        return rows, cursor
 
     def query(
         self,

@@ -153,5 +153,6 @@ def start_fields(config: Config, tools: Iterable[str]) -> dict[str, Any]:
             "source": config.trino_source or config.server_name,
             "tls_verify": _tls_verify(config.trino_verify),
         },
+        "otel": config.otel,
         "config_sha256": config_digest(config),
     }

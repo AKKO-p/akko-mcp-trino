@@ -11,7 +11,7 @@
 -r release.in
 -c image.txt
 -c release.txt
--e file:.[dev]
+-e file:.[dev,otel]
 check-jsonschema
 mypy
 pip-audit

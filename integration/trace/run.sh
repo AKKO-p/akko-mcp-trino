@@ -27,7 +27,7 @@ export TRACE_MYSQL_PASSWORD="$(secret)"
 export TRACE_RANGER="$TRACE_OUT/ranger"
 compose() { docker compose -f compose.yaml -f trace/compose.yaml "$@"; }
 SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge mcp-quiet
-  mcp-log-error mcp-log-debug"
+  mcp-log-error mcp-log-debug mcp-otel mcp-otel-agent mcp-otel-off"
 RANGER_SERVERS="mcp-ranger mcp-ranger24"
 wants() { [ "$TRACE_STEPS" = "all" ] || [[ ",$TRACE_STEPS," == *,$1,* ]]; }
 failed=0
@@ -43,9 +43,16 @@ if ! docker image inspect "$MCP_IMAGE" >/dev/null 2>&1; then
   TRACE_BUILD="${TRACE_BUILD:-$(git -C .. rev-parse HEAD 2>/dev/null)}"
   docker build -q --build-arg BUILD_COMMIT="$TRACE_BUILD" -t "$MCP_IMAGE" .. >/dev/null || exit 1
 fi
+# The image with the otel extra, on top of the one above (otel/Dockerfile).
+export MCP_OTEL_IMAGE="${MCP_OTEL_IMAGE:-$MCP_IMAGE-otel}"
+if ! docker image inspect "$MCP_OTEL_IMAGE" >/dev/null 2>&1; then
+  echo "== 0. Build $MCP_OTEL_IMAGE on top of $MCP_IMAGE"
+  docker build -q --build-arg BASE="$MCP_IMAGE" -t "$MCP_OTEL_IMAGE" trace/otel >/dev/null || exit 1
+fi
 # The commit the image says it was built from (its server_start line), as verify.py expects it.
 export TRACE_BUILD="${TRACE_BUILD:-}"
 echo "== 1. Start (project $COMPOSE_PROJECT_NAME, out $TRACE_OUT)"
+compose up -d --no-build jaeger >/dev/null 2>&1 || failed=1
 if ! compose up -d --no-build --wait --wait-timeout 420 keycloak trino $SERVERS; then
   compose ps -a; compose logs >"$TRACE_OUT/start-failed.log" 2>&1; tail -60 "$TRACE_OUT/start-failed.log"; exit 1
 fi
@@ -121,10 +128,11 @@ compose --profile check run --rm --no-deps --entrypoint python trace-check \
 [ "${PIPESTATUS[0]}" -eq 0 ] || failed=1
 echo "== 6. Nothing secret in any output"
 # The servers' logs hold no token, no secret of the run, no statement and no value read; what
-# Trino and Ranger keep holds no token and nothing of the client's tracestate or baggage
-# (they keep the statement: that is their job).
+# Trino and Ranger keep, and the traces the collector holds, hold no token and nothing of the
+# client's tracestate or baggage (Trino and Ranger keep the statement: that is their job).
 SERVER_LOGS=$(ls "$TRACE_OUT"/mcp-*.log "$TRACE_OUT"/verify.out)
-TRINO_SIDE=$(ls "$TRACE_OUT"/trino*.log "$TRACE_OUT"/trino-*.jsonl "$TRACE_OUT"/ranger*.jsonl 2>/dev/null)
+TRINO_SIDE=$(ls "$TRACE_OUT"/trino*.log "$TRACE_OUT"/trino-*.jsonl "$TRACE_OUT"/ranger*.jsonl \
+  "$TRACE_OUT"/otel-*.json 2>/dev/null)
 for needle in eyJ "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" TRACE-CANARY-SQL-7d1f ALGERIA state-canary-3e9a baggage-canary-77d0; do
   case "$needle" in eyJ|TRACE-*|ALGERIA|*-canary-*) shown="$needle" ;; *) shown="a secret of the run" ;; esac
   hits=$(grep -l -- "$needle" $SERVER_LOGS 2>/dev/null | wc -l | tr -d ' ')
@@ -144,5 +152,5 @@ for needle in "$JWT_SHAPE" "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" state-ca
   if [ "$hits" = "0" ]; then echo "  OK    $shown: nowhere Trino or Ranger keeps it"; else
     echo "  FAIL  $shown: in $hits outputs of Trino or Ranger"; failed=1; fi
 done
-echo "  searched: $(cd "$TRACE_OUT" && ls mcp-*.log verify.out trino*.log trino-*.jsonl ranger*.jsonl 2>/dev/null | tr '\n' ' ')"
+echo "  searched: $(cd "$TRACE_OUT" && ls mcp-*.log verify.out trino*.log trino-*.jsonl ranger*.jsonl otel-*.json 2>/dev/null | tr '\n' ' ')"
 [ $failed -eq 0 ] && echo "== TRACE OK ==" || { echo "== TRACE FAILED =="; exit 1; }

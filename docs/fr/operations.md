@@ -207,7 +207,7 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
 | `protocol_version` | la révision MCP de la requête, telle que le client l'a déclarée (`2025-11-25`, `2026-07-28`), 16 caractères au plus |
 | `rpc_id` | l'identifiant JSON-RPC de la requête `tools/call`, tel que le client l'a envoyé, en ASCII imprimable, 64 caractères au plus : la clé de l'appel dans le journal du client, s'il en tient un. Déclaré, jamais vérifié |
 | `mcp_session` | les 16 premiers chiffres hexadécimaux du SHA-256 de l'identifiant de session MCP (`Mcp-Session-Id`, ou le `session_id` d'un message SSE), jamais l'identifiant lui-même, qui rattache une requête à une session ; vide en stdio et en streamable HTTP sans session (`MCP_STATELESS_HTTP=true`, la révision 2026-07-28) |
-| `trace_id`, `parent_span_id`, `trace_origin` | la trace W3C à laquelle appartient l'appel, quand la requête portait un contexte valide : l'identifiant de trace (32 chiffres hexadécimaux), celui du span de l'appelant (16), et leur origine : `client` (le `traceparent` du `_meta` de la requête, tel que MCP le définit), `edge` (l'en-tête `traceparent` posé par un proxy de confiance, lu seulement quand le pair est dans `MCP_TRUSTED_PROXIES`), ou vide. Déclarés, jamais vérifiés, comme `mcp_client` : un client peut reprendre l'identifiant d'une autre trace, ce qui brouille une recherche et n'ouvre aucun accès. Sans contexte valide, les trois sont vides : le serveur n'en invente aucun, `request_id` reste la clé. `tracestate` et `baggage` ne sont jamais lus ni écrits. Un `traceparent` invalide (une autre version que `00`, des majuscules, un identifiant nul) est ignoré et compté dans `mcp_trino_trace_context_invalid_total` |
+| `trace_id`, `parent_span_id`, `trace_origin` | la trace W3C à laquelle appartient l'appel, quand la requête portait un contexte valide : l'identifiant de trace (32 chiffres hexadécimaux), celui du span de l'appelant (16), et leur origine : `client` (le `traceparent` du `_meta` de la requête, tel que MCP le définit), `edge` (l'en-tête `traceparent` posé par un proxy de confiance, lu seulement quand le pair est dans `MCP_TRUSTED_PROXIES`), ou vide. Déclarés, jamais vérifiés, comme `mcp_client` : un client peut reprendre l'identifiant d'une autre trace, ce qui brouille une recherche et n'ouvre aucun accès. Sans contexte valide, les trois sont vides : le serveur n'en invente aucun, `request_id` reste la clé. `tracestate` et `baggage` ne sont jamais lus ni écrits. Un `traceparent` invalide (une autre version que `00`, des majuscules, un identifiant nul) est ignoré et compté dans `mcp_trino_trace_context_invalid_total` |
 | `token_id` | le `jti` du token, jamais le token ; vide sans token vérifié |
 | `sql_sha256` | le SHA-256 de l'instruction envoyée à Trino pour l'appelant. Un tool qui en envoie plusieurs garde la dernière qu'il a notée, celle qui a répondu à l'agent (l'agrégat de `profile_table`, l'échantillon de `describe_table`). Trino garde le texte, et un moteur de policies qui l'enregistre aussi : la même empreinte les joint |
 | `tables` | les tables nommées dans l'instruction, telle que le serveur l'a analysée, sans résolution des vues : une vue est nommée, pas les tables qu'elle lit. Pour les tables que Trino a vraiment lues, colonnes comprises, lisez l'event listener de Trino (`inputs_json`). `tables_cut`, juste après la liste, quand elle a été coupée |
@@ -293,7 +293,7 @@ le `seq` de la ligne qui précède l'arrêt. Des lignes d'exemple, un serveur jw
 répondu à quatre appels et refusé une requête, arrêté par SIGTERM :
 
 ```json
-{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
 {"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
 ```
 
@@ -307,17 +307,18 @@ Redémarré avec `TRINO_MAX_ROWS=7`, le processus suivant écrit `instance` `6f1
 | `identity_mode`, `auth_required`, `trusted_proxies` | le mode d'identité, si un token est exigé, combien de réseaux liste `MCP_TRUSTED_PROXIES` |
 | `extensions`, `tools` | les extensions chargées, les tools exposés (ceux d'un plugin compris) |
 | `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, les deux débits par minute |
-| `trino` | `address`, `catalog`, `source`, et `tls_verify` : `system`, `ca` (un bundle que nomme la configuration, jamais son chemin) ou `off` |
-| `config_sha256` | le SHA-256 d'une forme canonique de tous les réglages du cœur, triés par nom, où chaque secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, le secret client de l'échange de token, `MCP_CONTEXT_CANARY`) vaut seulement `set` ou `unset` : changer un secret le laisse, changer une limite le change. Les réglages qu'une extension ou un fournisseur de contexte lit lui-même n'y sont pas |
+| `trino` | `address`, `catalog`, `source`, et `tls_verify` : `system`, `ca` (un bundle que nomme la configuration, jamais son chemin) ou `off` |
+| `otel` | `off` ou `on` : le serveur envoie ou non ses propres spans OpenTelemetry (`MCP_OTEL`, voir [OpenTelemetry](#opentelemetry)) |
+| `config_sha256` | le SHA-256 d'une forme canonique de tous les réglages du cœur, triés par nom, où chaque secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, le secret client de l'échange de token, `MCP_CONTEXT_CANARY`) vaut seulement `set` ou `unset` : changer un secret le laisse, changer une limite le change. Les réglages qu'une extension ou un fournisseur de contexte lit lui-même n'y sont pas |
 | `reason` | pourquoi le serveur s'est arrêté : `signal` (SIGTERM, Ctrl+C), `stdin_closed` (l'hôte a fermé stdio), `error` (un démarrage qui a échoué, un port occupé par exemple, ou une exception) |
 | `uptime_s`, `calls`, `last_seq` | secondes depuis le démarrage, appels de tool répondus, `seq` de la ligne qui précède l'arrêt |
 
-Un processus tué net (SIGKILL, mémoire épuisée) n'écrit pas de `server_stop` : un `server_start`
+Un processus tué net (SIGKILL, mémoire épuisée) n'écrit pas de `server_stop` : un `server_start`
 sans `server_stop` est un processus qui ne s'est pas arrêté de lui-même. Le condensé de l'image
 n'est pas connu dans le conteneur ; lisez-le sur la plateforme
 (`status.containerStatuses[].imageID` sur Kubernetes). Une image construite depuis les Dockerfiles
 de ce dépôt ne dit son commit que si la construction le passe :
-`--build-arg BUILD_COMMIT=$(git rev-parse HEAD)` ; les images publiées le font.
+`--build-arg BUILD_COMMIT=$(git rev-parse HEAD)` ; les images publiées le font.
 
 ### L'adresse du client
 
@@ -443,7 +444,7 @@ info, `subject`) et la ligne d'audit disent qui a appelé.
 | `MCP_TRUSTED_PROXIES` | aucun | le contrôleur d'ingress ou le routeur ; la bordure pose `X-Request-Id` |
 | identité | `service`, annoncé au démarrage | `jwt` ou `impersonation`, porte stricte ; `service` seulement pour un compte technique nommé |
 | port de santé | aucun (stdio) | `networkPolicy.enabled: true`, `/metrics` ouvert à Prometheus seul |
-| OpenTelemetry | aucun | aucun, ou un SDK que la plateforme installe exprès (voir plus bas) |
+| OpenTelemetry | `MCP_OTEL=off` | `off`, ou `on` avec l'extra `otel` et le collecteur de la plateforme (voir [OpenTelemetry](#opentelemetry)) |
 
 Dans la chart, le profil de production s'écrit :
 
@@ -456,27 +457,60 @@ networkPolicy:
   enabled: true
 ```
 
-### Télémétrie et OpenTelemetry
+### Télémétrie
 
 Le serveur n'envoie rien à son éditeur ni à aucun tiers : il parle à Trino, au fournisseur
-d'identité (JWKS, échange de token) et aux fournisseurs de contexte qu'on lui a configurés, rien
-d'autre.
+d'identité (JWKS, échange de token), aux fournisseurs de contexte qu'on lui a configurés et,
+avec `MCP_OTEL=on` seulement, à l'exportateur OpenTelemetry que fixe son exploitant. Rien d'autre.
 
-Le SDK MCP sur lequel il repose enveloppe chaque message reçu dans un span OpenTelemetry, par le
-seul paquet `opentelemetry-api`. Sans SDK OpenTelemetry installé dans l'environnement, l'API ne
-fait rien et aucun span ne sort du processus : c'est l'image telle qu'elle est publiée. Quand la
-plateforme installe et configure un SDK (un agent d'auto-instrumentation et ses variables
-`OTEL_*`), ces spans partent vers l'exportateur qu'elle configure. Ils portent `mcp.method.name`,
-`mcp.protocol.version`, `jsonrpc.request.id` et, pour un appel de tool, `gen_ai.operation.name`
-(`execute_tool`) et `gen_ai.tool.name` ; ni SQL ni token. Une exception que le SDK n'attend pas
-met son message dans le statut du span, ce que l'audit ne fait jamais : n'installez un SDK que là
-où ces messages peuvent aller. Une instrumentation des bibliothèques HTTP clientes, si la
-plateforme en ajoute une, trace aussi les requêtes vers Trino.
+### OpenTelemetry
+
+`MCP_OTEL` décide si le serveur envoie des spans. Il vaut `off` par défaut.
+
+- **`off`** : aucun span ne sort du serveur. Le SDK MCP enveloppe chaque message dans un span à
+  lui, dont le statut porte le message d'une exception imprévue : le serveur le retire, pour que
+  rien ne parte même là où la plateforme installe et configure un SDK OpenTelemetry. La ligne
+  d'audit lit toujours le contexte de trace du client (`trace_id`, `parent_span_id`, voir
+  [Un appel de tool](#un-appel-de-tool)). Un agent d'auto-instrumentation que la plateforme
+  ajoute instrumente les bibliothèques de lui-même, le client HTTP qui parle à Trino compris :
+  c'est son choix, pas celui du serveur.
+- **`on`** : le serveur envoie ses propres spans. Il lui faut l'extra `otel`
+  (`pip install 'akko-mcp-trino[otel]'` : le SDK OpenTelemetry et son exportateur OTLP/HTTP, sans
+  gRPC). L'image publiée ne le porte pas : construisez par-dessus une image à vous qui installe
+  l'extra. Sans lui, le serveur refuse de démarrer et `--check` dit pourquoi. Les variables
+  standard règlent l'exportateur et l'échantillonnage : `OTEL_EXPORTER_OTLP_ENDPOINT` (ou
+  `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`), `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SERVICE_NAME`
+  (`akko-mcp-trino` par défaut), `OTEL_RESOURCE_ATTRIBUTES`, `OTEL_TRACES_SAMPLER` et
+  `OTEL_TRACES_SAMPLER_ARG`. Quand la plateforme a déjà installé un fournisseur de traceurs du
+  SDK, le serveur s'en sert. Les spans partent par lots, depuis une file bornée, et les derniers
+  partent à l'arrêt du serveur.
+
+Les spans, avec `on` :
+
+| Span | Type | Attributs |
+|---|---|---|
+| `{mcp.method.name} {tool}` pour un appel de tool (`tools/call execute_query`), `{mcp.method.name}` sinon | `SERVER` | `mcp.method.name`, `mcp.protocol.version`, `jsonrpc.request.id`, `gen_ai.operation.name` (`execute_tool`), `gen_ai.tool.name`, `network.transport` (`tcp`, ou `pipe` en stdio), `mcp.session.id` (les 16 premiers chiffres hexadécimaux du SHA-256 de l'identifiant de session, comme dans l'audit, jamais l'identifiant), `akko.mcp_trino.request_id`, `akko.mcp_trino.identity_mode` ; en cas d'échec, `error.type` (le code d'erreur de l'audit) et, pour une erreur JSON-RPC, `rpc.response.status_code` |
+| `{db.operation.name} {db.collection.name}` quand l'instruction nomme une seule table (`SELECT tpch.tiny.nation`), `{db.operation.name}` sinon | `CLIENT`, un par requête Trino d'un appel de tool | `db.system.name` (`trino`), `db.namespace` (le catalogue), `db.operation.name`, `db.collection.name`, `server.address`, `server.port`, `db.response.returned_rows`, `trino.query_id` (le nom que Trino donne à ses propres spans), et en cas d'échec `error.type`, le nom de l'erreur de Trino (`PERMISSION_DENIED`) |
+
+Le parent du span SERVER est la trace à laquelle appartient la requête : le `traceparent` du
+client dans `_meta`, ou l'en-tête d'un proxy de confiance, tel que l'audit le lit. Avec un
+échantillonneur qui suit le parent (`parentbased_*`), une requête qui porte un contexte de trace
+est échantillonnée. Le span CLIENT envoie à Trino un `traceparent` à lui, celui du serveur,
+jamais celui du client : un Trino qui trace (`tracing.enabled=true`) vers le même collecteur range
+son span `query` dessous, et la trace se lit de l'agent jusqu'à la requête. Le `tracestate` et le
+`baggage` du client ne partent jamais.
+
+Un span ne porte jamais de message : son statut est `ERROR` sans description, et aucun événement
+d'exception n'est enregistré. Il ne porte jamais le SQL (`db.query.text`), les arguments ni le
+résultat d'un tool (`gen_ai.tool.call.arguments`, `gen_ai.tool.call.result`), le sujet,
+l'identifiant du client ni son adresse : un backend de traces est rarement gardé comme un SIEM.
+`akko.mcp_trino.request_id` relie un span à la ligne d'audit, qui les a. Aucune métrique ne passe
+par OpenTelemetry : Prometheus lit `/metrics`, et un OpenTelemetry Collector peut le lire aussi.
 
 Un `OTEL_PYTHON_TRACER_PROVIDER` qui nomme un fournisseur qu'aucun paquet installé ne fournit
-(une plateforme qui pose les variables OpenTelemetry sur tous les pods) arrêterait le SDK dès son
-premier import. Le serveur retire cette variable avant, le dit au démarrage et dans `--check`, et
-n'émet aucun span.
+(une plateforme qui pose les variables OpenTelemetry sur tous les pods) arrêterait le SDK MCP dès
+son premier import. Le serveur retire cette variable avant, le dit au démarrage et dans `--check`,
+et continue.
 
 ## Santé et métriques
 
