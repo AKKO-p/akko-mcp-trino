@@ -1,5 +1,5 @@
-# The live proof of the traceability of 0.10.0, on top of integration/compose.yaml: the same
-# Keycloak, Trino and servers, every audit line in JSON, and the servers the proof needs
+# The integration checks of the traceability of 0.10.0, on top of integration/compose.yaml: the same
+# Keycloak, Trino and servers, every audit line in JSON, and the servers the checks need
 # besides. Run by integration/trace/run.sh, never alone:
 #
 #   docker compose -f integration/compose.yaml -f integration/trace/compose.yaml ...

@@ -1,4 +1,4 @@
-"""The calls of the traceability proof, inside the compose network. Run by run.sh.
+"""The calls of the traceability checks, inside the compose network. Run by run.sh.
 
 Each step sends its calls with a request id of its own (``X-Request-Id: trace-<step>-...``),
 so that verify.py finds their lines in the servers' logs, and writes what it sent to
@@ -132,7 +132,7 @@ def refused(url: str, request_id: str) -> int:
 
 
 def step_line_v2() -> None:
-    """PR 1: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
+    """The call line: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
     alice = token("alice")
     runs = [
         ("jwt-2025", "jwt", alice, False),
@@ -143,13 +143,13 @@ def step_line_v2() -> None:
         ("service-2026", "service", None, True),
     ]
     for name, server, bearer, modern in runs:
-        rid = f"trace-pr1-{name}"
+        rid = f"trace-line-{name}"
         SENT[rid] = {
             "server": server,
             **anyio.run(http_calls, SERVERS[server], rid, bearer, modern),
         }
-    SENT["trace-pr1-stdio"] = {"server": "stdio", **anyio.run(stdio_calls, "trace-pr1-stdio")}
-    rid = "trace-pr1-refused"
+    SENT["trace-line-stdio"] = {"server": "stdio", **anyio.run(stdio_calls, "trace-line-stdio")}
+    rid = "trace-line-refused"
     SENT[rid] = {"server": "jwt", "status": refused(SERVERS["jwt"], rid)}
 
 
