@@ -8,7 +8,9 @@ This server sits between AI agents and data. Please report any weakness you find
 
 | Version | Supported |
 |---|---|
-| 0.8.x | yes: every fix, in the latest 0.8 release |
+| 0.10.x | yes: every fix, in the latest 0.10 release |
+| 0.9.x | security fixes until 10 March 2027, then no |
+| 0.8.x | security fixes until 28 February 2027, then no |
 | 0.7.x | security fixes until 28 February 2027, then no |
 | 0.6.x and earlier | no. Upgrade with [MIGRATING.md](MIGRATING.md); 0.5.x and earlier passed the caller's token on to Trino in `jwt` mode and served requests without a token by default. |
 

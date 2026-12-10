@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-10
+
 ### Added
 - The audit line of a tool call is version 2 of the format (`audit_version: 2`; 0.9.0 wrote version 1, implicitly). It says what the call did, by default: `token_id` (the token's `jti`, never the token), `sql_sha256` (the SHA-256 of the last statement sent for the caller), `tables` (the tables named in the statement, not resolved through views), `rows`, `truncated` and `truncated_reason`, `metadata_served`. It says what the MCP client declared of the request: `protocol_version` (the revision, at most 16 characters), `rpc_id` (the JSON-RPC id, printable ASCII, at most 64 characters) and `mcp_session`, the first 16 hexadecimal digits of the SHA-256 of the MCP session id, never the id, empty over stdio and without a session. Every field of 0.9.0 keeps its name, type, value and place; the new ones come after them.
 - Every audit line, a refusal's included, ends with `audit_version`, `instance` (12 hexadecimal digits drawn when the process starts), `seq` (the rank of the line in the process, from 1, every line counted) and `transport`. A gap in `seq` within one `instance` is a line lost between the server and the store, which a SIEM can detect without any state of its own.
@@ -30,6 +32,9 @@ All notable changes to this project are documented here. The format follows
 - `AuditEvent` has the fields of the fingerprint, and `AuditEvent.of_call(call, principal)` fills them from the record of a call. An extension's field named like one of them, or like `audit_version`, `instance`, `seq`, `transport` or `line_cut`, is dropped and counted in `extra_dropped`.
 - `mcp.audit` no longer propagates to the root logger: `configure_logging` gives it a handler of its own. A handler added to the root logger to read the audit no longer receives it; add it to `mcp.audit`. `LoggingAudit(..., metrics=)` counts the lines it writes.
 - `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
+- The official MCP registry lists the server as `io.github.AKKO-p/akko-mcp-trino`, the name of its repository; it was `io.github.ab2dridi/akko-mcp-trino`. A client that installs from the registry by name uses the new one from this release on.
+- The official MCP registry is updated by a workflow of its own, `registry`, run by hand with the tag once PyPI serves the version.
+- Helm chart 0.4.1 (`appVersion` 0.10.0): no value changes.
 - Docs: example values and wording cleaned up.
 - The MCP SDK's span middleware is removed from the server, whatever `MCP_OTEL` says: an OpenTelemetry SDK that the platform installs no longer receives the SDK's spans, whose status carried the message of an unexpected exception.
 - Docs: the README images and the demo recording show the sandbox's renamed fictional customer.

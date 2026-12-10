@@ -8,7 +8,9 @@ Ce serveur se place entre des agents IA et des données. Signalez toute faibless
 
 | Version | Prise en charge |
 |---|---|
-| 0.8.x | oui : tous les correctifs, dans la dernière release 0.8 |
+| 0.10.x | oui : tous les correctifs, dans la dernière release 0.10 |
+| 0.9.x | correctifs de sécurité jusqu'au 10 mars 2027, puis non |
+| 0.8.x | correctifs de sécurité jusqu'au 28 février 2027, puis non |
 | 0.7.x | correctifs de sécurité jusqu'au 28 février 2027, puis non |
 | 0.6.x et avant | non. Mettez à jour avec [MIGRATING.md](MIGRATING.md) (en anglais) ; jusqu'à la 0.5.x, le mode `jwt` transmettait le token de l'appelant à Trino, et les valeurs par défaut servaient des requêtes sans token. |
 

@@ -173,9 +173,11 @@ plage de `pyproject.toml` que lorsqu'une nouvelle version en sort
 font compiler d'abord les verrous qu'ils lisent ; son image a les en-têtes du MIT Kerberos dont le
 verrou `kerberos` a besoin.
 
-La publication télécharge un seul outil hors pip, `mcp-publisher`, à la version exacte de
-`MCP_PUBLISHER_VERSION` dans `.github/workflows/release.yml`, et échoue si son archive ne correspond
-pas à `MCP_PUBLISHER_SHA256`. Dependabot ne peut pas le suivre : pour le changer, on reprend les deux
+Le workflow `registry` inscrit une release dans le registre MCP officiel. Lancez-le à la main avec
+le tag de la release, une fois la version servie par PyPI. Il télécharge un seul outil hors pip,
+`mcp-publisher`, à la version exacte de `MCP_PUBLISHER_VERSION` dans
+`.github/workflows/registry.yml`, et échoue si son archive ne correspond pas à
+`MCP_PUBLISHER_SHA256`. Dependabot ne peut pas le suivre : pour le changer, on reprend les deux
 depuis la nouvelle version. L'empreinte est la ligne de `mcp-publisher_linux_amd64.tar.gz` dans son
 `registry_<version>_checksums.txt`.
 
