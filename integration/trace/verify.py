@@ -70,16 +70,16 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
             (instances, seqs),
         )
     expected = {
-        "trace-pr1-jwt-2025": ("jwt", "2025-11-25", "jwt", "alice", "alice", False),
-        "trace-pr1-jwt-2026": ("jwt", "2026-07-28", "jwt", "alice", "alice", False),
-        "trace-pr1-stateful-2025": ("stateful", "2025-11-25", "jwt", "alice", "alice", True),
-        "trace-pr1-impersonation-2025": (
+        "trace-line-jwt-2025": ("jwt", "2025-11-25", "jwt", "alice", "alice", False),
+        "trace-line-jwt-2026": ("jwt", "2026-07-28", "jwt", "alice", "alice", False),
+        "trace-line-stateful-2025": ("stateful", "2025-11-25", "jwt", "alice", "alice", True),
+        "trace-line-impersonation-2025": (
             "impersonation", "2025-11-25", "impersonation", "alice", "alice", False,
         ),
-        "trace-pr1-service-token-2025": (
+        "trace-line-service-token-2025": (
             "service-token", "2025-11-25", "service", "alice", "mcp-service", False,
         ),
-        "trace-pr1-service-2026": ("service", "2026-07-28", "service", "", "mcp-service", False),
+        "trace-line-service-2026": ("service", "2026-07-28", "service", "", "mcp-service", False),
     }  # fmt: skip
     for rid, (server, revision, mode, subject, trino_user, session) in expected.items():
         calls = [line for line in by_request(lines, rid) if line["event"] == "tool_call"]
@@ -151,7 +151,7 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
         ),
         calls,
     )
-    refused = by_request(lines, "trace-pr1-refused")
+    refused = by_request(lines, "trace-line-refused")
     check(
         "refused: one refused line, missing_token, 401, numbered like the calls",
         [(r["event"], r["reason"], r["status"]) for r in refused]
