@@ -70,6 +70,8 @@ Here are the claims, by identity provider:
 - Entra ID: `MCP_JWT_SCOPE_CLAIMS=scp`; the client is in `azp` or `appid` depending on the token version, so check one of your tokens. Not tested live.
 - Okta: `MCP_JWT_SCOPE_CLAIMS=scp`, `MCP_JWT_CLIENT_CLAIMS=cid`. Not tested live.
 
+[Okta and Entra ID](identity-providers.md) gives their whole settings.
+
 ## fingerprint-audit
 
 Since 0.10.0 this module is an alias that adds nothing. Up to 0.9.0 it added to the audit line

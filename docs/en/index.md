@@ -28,6 +28,7 @@ These pages describe `main`. The documentation of a release is at its tag.
 |---|---|
 | [Deployment](deployment.md) | install and run, the transports, the container, Helm on Kubernetes and OpenShift, Trino Gateway, with or without a data catalog, with or without modules |
 | [Identity](identity.md) | the four identity modes, the user claim, token verification, what happens on a request |
+| [Okta and Entra ID](identity-providers.md) | the settings for Okta and for Microsoft Entra ID (Azure AD), on this server and on Trino |
 | [Connect an MCP host](hosts.md) | Claude Desktop, Claude Code, Cursor, VS Code, any stdio host, the Python SDK, two agents (one on the Mistral Agents API) |
 | [Context from a data catalog](catalog-context.md) | what a context provider serves, its limits, the `file` provider |
 | [Modules](modules.md) | `token-policy`, `fingerprint-audit` and `trino-tags`, with real examples |

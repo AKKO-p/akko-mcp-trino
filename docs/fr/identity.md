@@ -90,6 +90,8 @@ aussi une valeur opaque dans `sub`. Nommez le claim que vos règles d'accès con
 jamais sur un autre. Il accepte les signatures RS256 par défaut (`MCP_JWT_ALGORITHMS`, par exemple
 `RS256,RS512`).
 
+[Okta et Microsoft Entra ID](identity-providers.md) donne les réglages pour ces deux-là.
+
 ## Sans token exchange (`impersonation`)
 
 Quand l'identity provider ne sait pas échanger de tokens, le serveur joint Trino avec son propre
