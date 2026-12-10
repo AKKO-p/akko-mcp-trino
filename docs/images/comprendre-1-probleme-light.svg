@@ -38,7 +38,7 @@ text{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
 <text x="230.0" y="492" font-size="14" text-anchor="middle" class="mu" xml:space="preserve">Ses règles ne s’appliquent plus</text>
 <rect x="452" y="92" width="396" height="440" rx="18" fill="#ffffff" stroke="#15803d" stroke-width="1.2"/>
 <text x="650.0" y="124" font-size="16" text-anchor="middle" class="bb ok" xml:space="preserve">Avec akko-mcp-trino (jwt, par défaut)</text>
-<text x="650.0" y="146" font-size="13" text-anchor="middle" class="mu" xml:space="preserve">La réponse réelle du sandbox</text>
+<text x="650.0" y="146" font-size="13" text-anchor="middle" class="mu" xml:space="preserve">Ce que répond le sandbox</text>
 <rect x="500.0" y="162" width="300" height="54" rx="12" fill="#ffffff" stroke="#e3e6ec" stroke-width="1"/>
 <text x="650.0" y="186.0" font-size="15" text-anchor="middle" class="b" xml:space="preserve">Carol</text>
 <text x="650.0" y="205.0" font-size="13" text-anchor="middle" class="m mu" xml:space="preserve">carol_analyst</text>

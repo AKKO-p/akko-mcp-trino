@@ -891,9 +891,9 @@ shellingham==1.5.4 \
     --hash=sha256:7ecfff8f2fd72616f7481040475a65b2bf8af90a56c89140852d1120324e8686 \
     --hash=sha256:8dbca0739d487e5bd35ab3ca4b36e11c4078f3a234bfce294b0a0291363404de
     # via typer
-sqlglot==30.30.0 \
-    --hash=sha256:06c4c212a7868c7dcff0fd0fda348dd3c5cbad40137b3083a70ecdfe22921cf9 \
-    --hash=sha256:b8e344042c85d7baa1d0d827127dfe1611ce9ac59bceab6fe370665baeb14ce7
+sqlglot==30.39.0 \
+    --hash=sha256:75c0708eb7778fbbf0ea9c5f5d84fe91481f4d4426a79dc8722803e5b94726dd \
+    --hash=sha256:e64ceb1c7d7dc14958961bc36d307fbf1c645348701eac5287f395a0b2d5b894
     # via akko-mcp-trino
 sse-starlette==3.6.0 \
     --hash=sha256:623151d6c20dc0eebf1b3379c27faae91fff883bac7ab6665f16f46440a88b3a \

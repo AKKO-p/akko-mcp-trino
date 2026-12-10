@@ -11,9 +11,9 @@ de Trino. Il lit Atlas avec un compte à lui, par l'API REST v2 seulement, et n'
 > **État.** Les tables, les colonnes et les termes de glossaire se lisent, avec les listes
 > blanches et la haute disponibilité, par authentification Basic, jeton Knox ou Kerberos
 > (SPNEGO). Le fournisseur passe le contrat de contexte du serveur sur des réponses enregistrées
-> sur Apache Atlas 2.1, la version de référence. Kerberos (SPNEGO) est prouvé devant un vrai KDC,
-> avec des tickets de courte durée renouvelés depuis le keytab. Le jeton Knox n'est testé que
-> contre un faux Atlas : il n'est pas encore prouvé derrière une vraie passerelle Knox.
+> sur Apache Atlas 2.1, la version de référence. Kerberos (SPNEGO) est pris en charge, avec des
+> tickets de courte durée renouvelés depuis le keytab. Le jeton Knox n'est testé que contre un
+> Atlas simulé.
 
 ## Installation
 
@@ -300,15 +300,15 @@ Les tests rejouent des réponses enregistrées, dans `tests/recordings/` :
 
 - `atlas-2.1-seed` : une version d'Atlas 2.1, garnie d'un catalogue neutre qui tient chaque rôle
   des contrats du serveur, et lu par un compte qui ne peut que lire ;
-- `atlas-2.1` : un vrai catalogue de la même version, rendu neutre ;
+- `atlas-2.1` : un catalogue anonymisé plus grand, de la même version ;
 - `atlas-2.4` : Apache Atlas 2.4.0, construit depuis les sources officielles.
 
 Le contrat de contexte du serveur (`ContextContract`) et son contrat du filtre (`GateContract`, le
 filtre du serveur par les droits de Trino prouvé de bout en bout sur le fournisseur) tournent sur
-`atlas-2.1-seed` et sur `atlas-2.1` ; une vérification qui demande un rôle absent du vrai catalogue
+`atlas-2.1-seed` et sur `atlas-2.1` ; une vérification qui demande un rôle absent de ce catalogue
 est sautée et dit pourquoi. Atlas n'a pas de notion de jointure : le scénario de la jointure est
-sauté, et le contrat échouerait si le fournisseur en rendait une. Chaque nom et chaque texte d'un
-vrai catalogue a été remplacé par un nom neutre, structure gardée, par
+sauté, et le contrat échouerait si le fournisseur en rendait une. Chaque nom et chaque texte des
+enregistrements a été remplacé par un nom neutre, structure gardée, par
 `tests/recordings/anonymize.py` ; sa docstring dit comment enregistrer et anonymiser une nouvelle
 version.
 

@@ -1,4 +1,4 @@
-# The chart as the live proof installs it: service mode against the test Trino (plain
+# The chart as the integration test installs it: service mode against the test Trino (plain
 # HTTP, no credential, the one combination a test coordinator allows), with the door on
 # (tokens verified against the test JWKS) and the NetworkPolicy on.
 trino:

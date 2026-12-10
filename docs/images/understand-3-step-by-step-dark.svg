@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1399" viewBox="0 0 880 1399" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="1343" viewBox="0 0 880 1343" role="img" aria-labelledby="t d">
 <title id="t">The agent, step by step</title>
-<desc id="d">A real trial in six steps, Mistral on 0.7.0. It asks which customer segment holds the largest total account balance, searches with four words and gets matches word by word, joins on a column that does not exist, reads the server's hint, reads the columns of customers with describe_table, fixes the join and gets business, 17620.75.</desc>
+<desc id="d">In six steps, an agent asks which customer segment holds the largest total account balance, searches with four words and gets matches word by word, joins on a column that does not exist, reads the server's hint, reads the columns of customers with describe_table, fixes the join and gets business, 17620.75.</desc>
 <style>
 text{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', 'DejaVu Sans', sans-serif;fill:#e8ecf4}
 .m{font-family:ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, 'Liberation Mono', 'DejaVu Sans Mono', monospace}
@@ -9,7 +9,7 @@ text{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
 .ln{fill:none;stroke:#a6b0c3;stroke-width:1.5} .dash{stroke-dasharray:4 4}
 .grid{stroke:#24304a;stroke-width:1}
 </style>
-<path d="M28.5 0.5H851.5A28 28 0 0 1 879.5 28.5V1384.5A14 14 0 0 1 865.5 1398.5H14.5A14 14 0 0 1 0.5 1384.5V28.5A28 28 0 0 1 28.5 0.5Z" fill="#131b2c" stroke="#24304a"/>
+<path d="M28.5 0.5H851.5A28 28 0 0 1 879.5 28.5V1328.5A14 14 0 0 1 865.5 1342.5H14.5A14 14 0 0 1 0.5 1328.5V28.5A28 28 0 0 1 28.5 0.5Z" fill="#131b2c" stroke="#24304a"/>
 <rect x="260" y="-20" width="360" height="38" rx="19" fill="#0d1117" stroke="#24304a"/>
 <path d="M62 131V1100" stroke="#24304a" stroke-width="2"/>
 <circle cx="62" cy="131" r="17" fill="#8f88ff"/>
@@ -25,7 +25,7 @@ text{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
 <circle cx="62" cy="1100" r="17" fill="#8f88ff"/>
 <text x="62" y="1105.5" font-size="15" text-anchor="middle" class="bb" style="fill:#0c1220">6</text>
 <text x="440.0" y="64" font-size="21" text-anchor="middle" class="bb" xml:space="preserve">How the agent finds the right column</text>
-<text x="440.0" y="90" font-size="15" text-anchor="middle" class="mu" xml:space="preserve">A real trial, tool call by tool call (Mistral, 0.7.0). Every tool answer shown is the server's.</text>
+<text x="440.0" y="90" font-size="15" text-anchor="middle" class="mu" xml:space="preserve">Tool call by tool call. Every tool answer shown is the server's.</text>
 <rect x="104" y="120" width="49.6" height="24" rx="8" fill="#1d1d44"/>
 <text x="114" y="137" font-size="13" class="ac b" xml:space="preserve">user</text>
 <text x="104" y="168" font-size="18" class="bb" xml:space="preserve">“Which customer segment holds the largest total account balance?”</text>
@@ -94,5 +94,4 @@ text{font-family:system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue',
 <path d="M105.5 1267V1315" stroke="#8f88ff" stroke-width="3"/>
 <text x="118" y="1285" font-size="14.5" xml:space="preserve">The customer segment that holds the largest total account balance is the business segment,</text>
 <text x="118" y="1306" font-size="14.5" xml:space="preserve">with a total balance of 17620.75.</text>
-<text x="440.0" y="1371" font-size="14" text-anchor="middle" class="mu" xml:space="preserve">On 0.7.0, Mistral answered this question right in 4 trials out of 5, against 0 out of 5 on 0.6.1.</text>
 </svg>

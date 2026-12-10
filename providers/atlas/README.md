@@ -11,9 +11,8 @@ account of its own, through the REST API v2 only, and never writes to it.
 > **Status.** Tables, columns and glossary terms are read, with the allow lists and high
 > availability, under Basic authentication, a Knox token or Kerberos (SPNEGO). The provider
 > passes the server's context contract on answers recorded from Apache Atlas 2.1, the version of
-> reference. Kerberos (SPNEGO) has been proven against a real KDC, with short-lived tickets
-> renewed from the keytab. The Knox token is tested against a fake Atlas only: it has not been
-> proven behind a real Knox gateway yet.
+> reference. Kerberos (SPNEGO) is supported, with short-lived tickets renewed from the keytab.
+> Knox token support is tested against a simulated Atlas only.
 
 ## Install
 
@@ -285,15 +284,15 @@ The tests replay recorded answers, in `tests/recordings/`:
 
 - `atlas-2.1-seed`: a build of Atlas 2.1, seeded with a neutral catalogue that plays every
   role of the server's contracts, and read through an account that may only read;
-- `atlas-2.1`: a real catalogue of the same version, made neutral;
+- `atlas-2.1`: a larger anonymized catalogue of the same version;
 - `atlas-2.4`: Apache Atlas 2.4.0, built from the official sources.
 
 The server's context contract (`ContextContract`) and its gate contract (`GateContract`, the
 server's filter by Trino's rights proven end to end over the provider) run on `atlas-2.1-seed`
-and on `atlas-2.1`; a check that needs a role the real catalogue lacks is skipped and says why.
+and on `atlas-2.1`; a check that needs a role that catalogue lacks is skipped and says why.
 Atlas has no notion of a join: the gate's join scenario is skipped, and the contract would fail
 if the provider gave one. Every name and text
-of a real catalogue was replaced by a neutral one, structure kept, by
+of the recordings was replaced by a neutral one, structure kept, by
 `tests/recordings/anonymize.py`; its docstring says how to record and anonymize a new version.
 
 ## License

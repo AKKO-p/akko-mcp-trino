@@ -14,16 +14,16 @@ the app in a separate task and breaks ContextVar propagation: the verified calle
 reach the tools.
 
 **Mounting does not depend on the transport.** One code path builds the transport app and mounts
-the middleware, whatever the transport. A test checks this for every transport, because the
-middleware once sat only on a code path the default transport never took.
+the middleware, whatever the transport. A test checks this for every transport, so that the
+middleware cannot sit on a code path the default transport never takes.
 
 **Every tool goes through the identity mode, not only `execute_query`.** Listing catalogs,
 schemas and tables reads metadata, and metadata is data. A test walks every tool to check that it
 reaches Trino the same way.
 
 **The read-only check runs on the AST, anywhere in the tree.** A check of the leading keyword lets
-`WITH w AS (DELETE FROM t) SELECT 1` through. So did a check of the root node, until an
-adversarial test against a live Trino caught it. The check now walks the whole tree.
+`WITH w AS (DELETE FROM t) SELECT 1` through. A check of the root node alone also lets it through.
+The check walks the whole tree.
 
 **Table functions are refused.** `TABLE(pg.system.query(query => '...'))` parses as a plain
 `SELECT`, yet it sends raw SQL to the source under the connector's own account, so the engine

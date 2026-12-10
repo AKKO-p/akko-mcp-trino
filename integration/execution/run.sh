@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The live proof of how a call runs: /ready never blocks /health, no queue past the bound on
+# The integration test of how a call runs: /ready never blocks /health, no queue past the bound on
 # calls at once (busy), the query and call budgets held on a Trino that never answers, the
 # query of a client that leaves cancelled in Trino, the rate limit per caller. Starts a
 # disposable Trino, a Trino that accepts and never answers, and three servers, runs check.py
