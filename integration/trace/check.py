@@ -37,7 +37,7 @@ SERVERS = {
     "edge": "http://mcp-edge:3000/mcp",
 }
 SENT: dict[str, dict] = {}
-# PR 4: the trace the client says it belongs to, and what must never reach a line with it.
+# The trace context the client says a call belongs to, and what must never reach a line with it.
 CLIENT_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
 CLIENT_SPAN = "00f067aa0ba902b7"
 GATEWAY_TRACE = "0af7651916cd43dd8448eb211c80319c"
@@ -188,25 +188,25 @@ def invalid_count(server: str) -> float:
 
 
 def step_trace_context() -> None:
-    """PR 4: the client's traceparent in _meta, a gateway's header from a trusted proxy only,
-    an invalid value ignored and counted."""
+    """The trace context: the client's traceparent in _meta, a gateway's header from a trusted
+    proxy only, an invalid value ignored and counted."""
     alice = token("alice")
     gateway = {"traceparent": f"00-{GATEWAY_TRACE}-{GATEWAY_SPAN}-01"}
     before = invalid_count("mcp-jwt")
     runs = [
-        ("trace-pr4-meta", "jwt", client_meta(), {}),
-        ("trace-pr4-header-untrusted", "jwt", None, gateway),
-        ("trace-pr4-edge", "edge", None, gateway),
-        ("trace-pr4-meta-over-edge", "edge", client_meta(), gateway),
-        ("trace-pr4-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),
-        ("trace-pr4-none", "jwt", None, {}),
+        ("trace-context-meta", "jwt", client_meta(), {}),
+        ("trace-context-header-untrusted", "jwt", None, gateway),
+        ("trace-context-edge", "edge", None, gateway),
+        ("trace-context-meta-over-edge", "edge", client_meta(), gateway),
+        ("trace-context-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),
+        ("trace-context-none", "jwt", None, {}),
     ]
     for rid, server, meta, headers in runs:
         SENT[rid] = {
             "server": server,
             **anyio.run(traced_call, SERVERS[server], rid, alice, meta, headers),
         }
-    SENT["trace-pr4-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
+    SENT["trace-context-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
 
 
 def step_line_v2() -> None:

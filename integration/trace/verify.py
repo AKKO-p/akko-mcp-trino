@@ -162,17 +162,21 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
 
 
 def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
-    """PR 4: the trace a call's line links to, and where it came from."""
+    """The trace context: the trace a call's line links to, and where it came from."""
     client = (CLIENT_TRACE, CLIENT_SPAN, "client")
     gateway = (GATEWAY_TRACE, GATEWAY_SPAN, "edge")
     none = ("", "", "")
     expected = {
-        "trace-pr4-meta": ("jwt", client, "the client's _meta"),
-        "trace-pr4-header-untrusted": ("jwt", none, "a header from a peer not trusted: ignored"),
-        "trace-pr4-edge": ("edge", gateway, "the header of a trusted proxy"),
-        "trace-pr4-meta-over-edge": ("edge", client, "_meta before the gateway's header"),
-        "trace-pr4-invalid": ("jwt", none, "an invalid traceparent: ignored"),
-        "trace-pr4-none": ("jwt", none, "no context: none made up"),
+        "trace-context-meta": ("jwt", client, "the client's _meta"),
+        "trace-context-header-untrusted": (
+            "jwt",
+            none,
+            "a header from a peer not trusted: ignored",
+        ),
+        "trace-context-edge": ("edge", gateway, "the header of a trusted proxy"),
+        "trace-context-meta-over-edge": ("edge", client, "_meta before the gateway's header"),
+        "trace-context-invalid": ("jwt", none, "an invalid traceparent: ignored"),
+        "trace-context-none": ("jwt", none, "no context: none made up"),
     }
     for rid, (server, ids, what) in expected.items():
         calls = [line for line in lines.get(server, []) if line.get("request_id") == rid]
@@ -183,7 +187,7 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
             and calls[0]["ok"] is True,
             calls,
         )
-    meta = sent["trace-pr4-meta"]["meta_sent"]
+    meta = sent["trace-context-meta"]["meta_sent"]
     check(
         "the client's injector sent traceparent, tracestate and baggage",
         {"traceparent", "tracestate", "baggage"} <= set(meta),
@@ -191,8 +195,8 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
     )
     check(
         "the invalid traceparent counted once in mcp_trino_trace_context_invalid_total",
-        sent["trace-pr4-invalid"]["invalid_counted"] == 1,
-        sent["trace-pr4-invalid"],
+        sent["trace-context-invalid"]["invalid_counted"] == 1,
+        sent["trace-context-invalid"],
     )
 
 
