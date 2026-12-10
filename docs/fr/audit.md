@@ -252,14 +252,17 @@ procédures de journalisation. Ce que le serveur apporte, et ce qui reste au dé
 
 | Point | Ce qu'il demande, en bref | Ce que le serveur apporte | Ce qui reste au déploiement |
 |---|---|---|---|
-| 12(2)(a) | les événements à journaliser, leur conservation, leur protection | les événements et leurs champs (cette page, [Exploitation](operations.md#audit-et-journaux)), le schéma | la durée de conservation des lignes, leur stockage |
+| 12(2)(a) | les événements à journaliser, leur conservation, leur protection | les événements et leurs champs (cette page, [Exploitation](operations.md#audit-et-journaux)), le schéma | la durée de conservation, fixée d'après les objectifs métier et de sécurité, la raison de chaque journal et l'évaluation des risques liés aux TIC ; le stockage des lignes |
 | 12(2)(b) | un niveau de détail qui sert la détection des activités anormales | une raison stable pour chaque refus, des métriques par tool, résultat et refus | les règles de détection du SIEM |
-| 12(2)(c)(i) | le contrôle d'accès logique et la gestion des identités | chaque appel et chaque refus, avec `subject`, `client_id`, `trino_user` | le journal du fournisseur d'identité |
+| 12(2)(c)(i) | le contrôle d'accès logique et physique, la gestion des identités | chaque appel et chaque refus, avec `subject`, `client_id`, `trino_user` | le journal du fournisseur d'identité ; l'accès physique, avec l'hébergement |
 | 12(2)(c)(iii) | la gestion des changements | `server_start` (`version`, `build`, `config_sha256`), `mcp_trino_build_info` | le journal du déploiement (Helm, GitOps) |
 | 12(2)(c)(iv) | les activités des systèmes de TIC | une ligne par appel, reliée aux requêtes de Trino et aux décisions de Ranger | l'event listener de Trino, gardé aussi longtemps |
 | 12(2)(d) | la protection contre l'altération, la suppression et l'accès non autorisé | rien de secret dans une ligne ; le serveur ne stocke rien | un stockage non réinscriptible, le contrôle d'accès du SIEM |
 | 12(2)(e) | la détection d'une panne de la journalisation | `seq` sans trou pour chaque `instance`, `server_stop.last_seq`, `mcp_trino_audit_lines_total` | une alerte sur un trou et sur le collecteur |
 | 12(2)(f) | des horloges synchronisées sur une référence documentée | `ts` en UTC, en millisecondes | NTP sur les nœuds, documenté |
+
+L'article 12 demande aussi de journaliser la gestion des capacités (12(2)(c)(ii)) et le trafic
+réseau (12(2)(c)(v)). Ces journaux viennent de la plateforme et du réseau, pas de ce serveur.
 
 La conformité relève du déploiement, pas d'un composant : le tableau dit où se trouve chaque
 réponse.

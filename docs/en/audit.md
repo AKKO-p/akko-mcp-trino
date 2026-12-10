@@ -244,14 +244,17 @@ the server answers, and what stays the deployment's:
 
 | Point | What it asks, in short | What the server gives | What stays the deployment's |
 |---|---|---|---|
-| 12(2)(a) | the events to log, their retention, their protection | the events and their fields (this page, [Operations](operations.md#audit-and-logs)), the schema | how long the lines are kept, where |
+| 12(2)(a) | the events to log, their retention, their protection | the events and their fields (this page, [Operations](operations.md#audit-and-logs)), the schema | the retention period, set from the business and security objectives, the reason for each log and the ICT risk assessment; where the lines are stored |
 | 12(2)(b) | a level of detail that serves the detection of anomalous activities | a stable reason for each refusal, metrics by tool, outcome and refusal | the SIEM's detection rules |
-| 12(2)(c)(i) | logical access control and identity management | each call and each refusal, with `subject`, `client_id`, `trino_user` | the identity provider's own log |
+| 12(2)(c)(i) | logical and physical access control, identity management | each call and each refusal, with `subject`, `client_id`, `trino_user` | the identity provider's own log; physical access, with the hosting |
 | 12(2)(c)(iii) | change management | `server_start` (`version`, `build`, `config_sha256`), `mcp_trino_build_info` | the deployment's log (Helm, GitOps) |
 | 12(2)(c)(iv) | the activities of the ICT systems | a line a call, joined to Trino's queries and Ranger's decisions | Trino's event listener, kept as long |
 | 12(2)(d) | protection against tampering, deletion and unauthorized access | nothing secret in a line; the server stores nothing | write-once storage, the SIEM's access control |
 | 12(2)(e) | the detection of a failure of the logging | `seq` without a gap for each `instance`, `server_stop.last_seq`, `mcp_trino_audit_lines_total` | an alert on a gap and on the collector |
 | 12(2)(f) | clocks synchronized on a documented reference | `ts` in UTC, in milliseconds | NTP on the nodes, documented |
+
+Article 12 also asks for logs of capacity management (12(2)(c)(ii)) and of network traffic
+(12(2)(c)(v)). They come from the platform and the network, not from this server.
 
 Compliance is the deployment's, not a component's: the table says where each answer is.
 
