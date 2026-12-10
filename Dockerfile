@@ -20,7 +20,7 @@ RUN pip install --no-cache-dir --only-binary=:all: --require-hashes -r requireme
 # says how to move them with the base image).
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      gcc=4:14.2.0-1 libc6-dev=2.41-12+deb13u5 libkrb5-dev=1.21.3-5+deb13u2 \
+      gcc=4:14.2.0-1 libc6-dev=2.41-12+deb13u6 libkrb5-dev=1.21.3-5+deb13u2 \
  && rm -rf /var/lib/apt/lists/* \
  && pip wheel --no-cache-dir --no-deps --no-build-isolation --require-hashes \
       -r requirements/kerberos.txt -w /src/kerberos
