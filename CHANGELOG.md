@@ -28,6 +28,7 @@ All notable changes to this project are documented here. The format follows
 - `mcp.audit` no longer propagates to the root logger: `configure_logging` gives it a handler of its own. A handler added to the root logger to read the audit no longer receives it; add it to `mcp.audit`. `LoggingAudit(..., metrics=)` counts the lines it writes.
 - `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
 - Docs: example values and wording cleaned up.
+- Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
 
 ### Fixed
 - The read-only check accepts `SHOW CATALOGS`, `SHOW SCHEMAS`, `SHOW TABLES`, `SHOW COLUMNS` and an opened `SHOW STATS` again with sqlglot 30.37.0 and later, which parse them in the Trino dialect as a structured `Show` rather than an opaque command: a SHOW is decided by its words whatever tree the parser builds, a write below it refuses it, and it names no table for the audit; nothing more is accepted than before.
