@@ -665,16 +665,15 @@ def main() -> int:
     probes = {server: os.urandom(8).hex() for server in (MODULES, JWT)}
     for server, probe in probes.items():
         use(server, alice, lambda call, p=probe: call("execute_query", sql=f"SELECT '{p}' AS p"))
-    check(
-        "modules: trino-tags puts execute_query in the resource group its tool tag selects",
-        group_of(alice_for_trino, probes[MODULES]) == [[["global", "agents"]]],
-        group_of(alice_for_trino, probes[MODULES]),
-    )
-    check(
-        "control: without trino-tags, the same query falls in the group of the others",
-        group_of(alice_for_trino, probes[JWT]) == [[["global", "other"]]],
-        group_of(alice_for_trino, probes[JWT]),
-    )
+    # Since 0.10.0 the core tags every query (TRINO_CLIENT_TAGS=on by default) and trino-tags
+    # is an alias: both servers' queries fall in the group the tool tag selects. The control
+    # with the tags off is in integration/trace (mcp-quiet, in the group of the others).
+    for server, name in ((MODULES, "with trino-tags, an alias"), (JWT, "without a module")):
+        check(
+            f"tags: the core puts execute_query in the group its tool tag selects ({name})",
+            group_of(alice_for_trino, probes[server]) == [[["global", "agents"]]],
+            group_of(alice_for_trino, probes[server]),
+        )
 
     for name, ok, detail in RESULTS:
         print(f"  {'OK  ' if ok else 'FAIL'}  {name}" + (f"  ({detail})" if detail else ""))

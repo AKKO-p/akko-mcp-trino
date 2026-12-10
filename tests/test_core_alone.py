@@ -90,6 +90,7 @@ CORE_MODULES = {
     "token_exchange",
     "tools",
     "transport_security",
+    "trino_call",
     "trino_client",
 }
 
@@ -211,14 +212,14 @@ def test_the_core_audit_line_has_its_fields_and_trino_gets_only_its_two_tags():
         "truncated",
         "metadata_served",
     }
-    # Only the trino-tags module, loaded when MCP_EXTENSIONS names it, makes the tags of a call.
+    # Only trino_call makes the tags of a call (TRINO_CLIENT_TAGS); trino-tags is an alias.
     makers = {
         p.relative_to(CORE).as_posix()
         for p in _modules()
         if 'f"request_id=' in p.read_text(encoding="utf-8")
         or 'f"tool=' in p.read_text(encoding="utf-8")
     }
-    assert makers == {"modules/trino_tags.py"}
+    assert makers == {"trino_call.py"}
     # The client tags of the core: one marks the statements of the filter by Trino's rights,
     # the other, by default, the aggregate query of profile_table (MCP_PROFILE_CLIENT_TAG).
     assert set(re.findall(r'^[A-Z_]*TAG = "([^"]*)"', _source(), re.M)) == {

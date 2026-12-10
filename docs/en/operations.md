@@ -58,9 +58,9 @@ themselves within the budget.
 
 Each call of `search_columns` runs up to `MCP_SEARCH_CONCURRENCY` metadata statements at once in
 Trino. Limit them with a resource group on the server's `TRINO_SOURCE`, as for the client tag of
-`profile_table`, or set `MCP_SEARCH_CONCURRENCY=1` to read one catalog at a time. The module
-[`trino-tags`](modules.md#trino-tags) tags every query with its tool, so that a resource group can
-target the queries the agents write themselves.
+`profile_table`, or set `MCP_SEARCH_CONCURRENCY=1` to read one catalog at a time. The core tags every query with its tool
+(`TRINO_CLIENT_TAGS`, see [What Trino receives](#what-trino-receives)), so that a resource group
+can target the queries the agents write themselves.
 
 ## Refusals
 
@@ -310,19 +310,80 @@ at the last trusted hop.
 | Mode | Joined by |
 |---|---|
 | every mode | `query_ids` of the line = `query_id` in Trino's history; `trino_user` = Trino's `user`; `source` = `MCP_SERVER_NAME` or `TRINO_SOURCE` |
-| with `trino-tags` | each query carries `request_id=<id>` and `tool=<tool>` in its client tags: the line's `request_id` is in Trino's `clientTags` |
+| every mode, since 0.10.0 | the line's `request_id` = Trino's trace token, and is in its client info and its `clientTags` (see [What Trino receives](#what-trino-receives)) |
 | every mode, since 0.10.0 | `sql_sha256` = the SHA-256 of the text Trino keeps |
 
 What Trino kept of the call above, and of a second call of the same request that Trino refused
 (`/v1/query`):
 
 ```text
-20261128_161517_00302_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FINISHED
-20261128_161518_00303_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FAILED PERMISSION_DENIED
+20261128_161517_00302_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FINISHED
+20261128_161518_00303_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FAILED PERMISSION_DENIED
 ```
 
 In `service` mode, Trino sees `TRINO_USER` for every caller: the line's `subject` and `client_id`
 are the only record of who called. Keep the audit lines as long as Trino's history.
+
+### What Trino receives
+
+Every query a call sends tells Trino which call it runs for. Trino keeps it with the query: its
+event listeners (HTTP, MySQL, Kafka, OpenLineage) and `/v1/query` give it back, so that an auditor
+joins Trino's history and the audit lines without matching times.
+
+| Sent | Setting (default) | What Trino keeps |
+|---|---|---|
+| `X-Trino-Trace-Token`: the call's `request_id` | `TRINO_TRACE_TOKEN` (`request_id`) | `traceToken` of the query (`trace_token` in the MySQL listener's table) |
+| `X-Trino-Client-Info`: a compact JSON of the call, 1 KiB at most | `TRINO_CLIENT_INFO` (`on`) | `clientInfo` (`client_info`) |
+| `X-Trino-Client-Tags`: `request_id=<id>`, `tool=<tool>` | `TRINO_CLIENT_TAGS` (`on`) | `clientTags` (`client_tags_json`); the resource group selectors match them |
+| `/* akko-mcp-trino request_id='<id>' tool='<tool>' */` before the statement | `TRINO_SQL_COMMENT` (`off`) | the statement's text, `query` |
+
+The client info of a call, in `jwt` mode:
+
+```json
+{"app":"akko-mcp-trino","v":"0.10.0","request_id":"7f3a2c19e0b84d6a9c1e5b2f8d4a6c03","tool":"execute_query","mcp_client":"mcp/0.1.0","client_id":"reporting-agent","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"}
+```
+
+An empty field is left out. `subject` comes last, in `service` mode only: there Trino sees
+`TRINO_USER` for every caller, and the client info is the only place in Trino's history that
+names who called; in the other modes Trino's `user` is the caller already. Past 1 KiB, fields are
+dropped from the end. Each value is bounded and printable; `mcp_client` is what the MCP client
+declared, never verified, as in the audit line.
+
+The comment is for an audit that keeps the statement and nothing else, such as a policy
+engine's. It changes the text Trino keeps, so `sql_sha256` is then the digest of the commented
+text. Off by default.
+
+These values are sent by the server, never taken from the client's request, but Trino does not
+authenticate them: anyone who connects to Trino directly may send the same headers. The query id
+in the audit line (`query_ids`) stays the join that proves which query a call sent; the trace
+token and the tags find the queries of a call, and the queries sent outside the server.
+
+Turned off, each setting restores the queries of 0.9.0: `TRINO_TRACE_TOKEN=off`,
+`TRINO_CLIENT_INFO=off`, `TRINO_CLIENT_TAGS=off`. The tags of the filter by Trino's rights
+(`mcp-gate`) and of `profile_table` (`mcp-profile`) are sent either way.
+
+#### With a Ranger plugin in Trino
+
+A Ranger plugin audits Trino's access decisions, not the queries: what an auditor finds of a call
+depends on the plugin. Here is what each one records for an `execute_query` call in `jwt` mode,
+with `TRINO_SQL_COMMENT=on`:
+
+| Plugin | What its audit keeps of the call | How to join it to the audit line |
+|---|---|---|
+| Trino's own (`access-control.name=ranger`, Trino 466 and later) | `reqUser` (the caller), `resource` and `action` of each decision, `evtTime`; on the data decisions, `reqData` (the statement as Trino received it, comment included), `cliType` (the Trino client) and `cliIP` (the server's address); a record of the query itself, `resType` `queryid`, whose `resource` is Trino's query id | the `queryid` record's `resource` = a value of `query_ids`; the comment in `reqData` = `request_id` and `tool` |
+| Apache Ranger 2.4's (`plugin-trino`) | `reqUser`, `resource`, `action`, `result`, `policy` and `evtTime` of each decision; no statement, no client, no query id | `reqUser` = `trino_user`, and `evtTime` within the call (`ts` minus `duration_ms`); then Trino's history (trace token, client tags) gives the `request_id` |
+
+A data decision of Trino's own plugin, for such a call:
+
+```json
+{"repoType":203,"repo":"trino","reqUser":"alice","evtTime":"2026-11-28 16:15:17.000","access":"SelectFromColumns","resource":"tpch/tiny/nation/name","resType":"column","action":"select","result":1,"agent":"trino","policy":1,"enforcer":"ranger-acl","cliType":"Trino Python Client/0.340.0","cliIP":"198.51.100.20","reqData":"/* akko-mcp-trino request_id='7f3a2c19e0b84d6a9c1e5b2f8d4a6c03' tool='execute_query' */ SELECT name FROM tpch.tiny.nation ORDER BY 1","logType":"RangerAudit"}
+```
+
+With Apache Ranger 2.4's plugin, the same decision has `reqUser`, `resource`, `resType`,
+`action`, `result`, `policy` and `evtTime`, and nothing else of the call: the comment changes
+nothing there, and the join goes through the user and the time. In `service` mode, `reqUser` is
+`TRINO_USER` for every caller with either plugin: Trino's history (client info, `subject`) and the
+audit line say who called.
 
 ### Sending the lines to a SIEM
 
@@ -352,7 +413,7 @@ are the only record of who called. Keep the audit lines as long as Trino's histo
 | Setting | Test (a workstation, stdio, `service`) | Production (HTTP, the chart) |
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr kept by the host | `json`, read by the cluster's collector |
-| `MCP_EXTENSIONS` | `trino-tags` advised | `token-policy,trino-tags` (`token-policy` when the identity provider gives scopes) |
+| `MCP_EXTENSIONS` | none (the core tags every query) | `token-policy` when the identity provider gives scopes |
 | `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id` |
 | identity | `service`, announced at start | `jwt` or `impersonation`, the door strict; `service` only for a named technical account |
 | health port | none (stdio) | `networkPolicy.enabled: true`, `/metrics` open to Prometheus only |
@@ -363,7 +424,7 @@ In the chart, the production profile reads:
 ```yaml
 server:
   logFormat: json
-  extensions: [token-policy, trino-tags]
+  extensions: [token-policy]
   trustedProxies: ["10.128.0.0/14"]   # the router's or the ingress controller's pods
 networkPolicy:
   enabled: true

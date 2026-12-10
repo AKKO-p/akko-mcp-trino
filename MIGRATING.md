@@ -23,6 +23,15 @@ names, types, values and order; the line is longer, and some fields are new:
 - **Two new kinds of audit line.** `server_start` (`seq` 0) and `server_stop` frame the lines of
   each process, without `request_id`. A collector that took every `mcp.audit` line for a call or
   a refusal must read `event`.
+- **What Trino receives, by default.** Every query of a call now carries a trace token (the
+  call's `request_id`), a client info of at most 1 KiB, and the tags `request_id=<id>` and
+  `tool=<tool>`, which only `trino-tags` sent before. A resource group selector on these tags
+  matches more queries than before if the module was off: those of a server without it.
+  `TRINO_TRACE_TOKEN=off`, `TRINO_CLIENT_INFO=off` and `TRINO_CLIENT_TAGS=off` restore the
+  queries of 0.9.0. In `service` mode the client info names the caller's `subject`: Trino's
+  history then holds it.
+- **`trino-tags`.** Still accepted in `MCP_EXTENSIONS`; it adds nothing. Remove it when
+  convenient.
 - **Your own image.** Built from the repository's Dockerfiles, it says its commit only if the
   build passes it: `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`. Without it, `build` is
   empty.

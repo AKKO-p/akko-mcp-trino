@@ -1,0 +1,8 @@
+<?xml version="1.0"?>
+<!-- Every decision of the plugin, written by its log4j destination to the logger ranger.audit,
+     which Trino writes to its own log. -->
+<configuration>
+  <property><name>xasecure.audit.is.enabled</name><value>true</value></property>
+  <property><name>xasecure.audit.destination.log4j</name><value>true</value></property>
+  <property><name>xasecure.audit.destination.log4j.logger</name><value>ranger.audit</value></property>
+</configuration>

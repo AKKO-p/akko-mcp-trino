@@ -382,7 +382,8 @@ def test_build_server_applies_everything_an_extension_adds(monkeypatch):
     out = json.loads(mcp.tools["describe_table"]("c", "s", "t"))
     assert out["owner"] == "data team" and out["rows"] == [["v"]]
     assert "Also the owner of the table." in mcp.tools["describe_table"].__doc__
-    assert seen["client_tags"] == ["origin=test"] and seen["user"] == "svc"
+    assert seen["client_tags"][2:] == ["origin=test"] and seen["user"] == "svc"
+    assert seen["client_tags"][1] == "tool=describe_table", "the core's tags come first"
     assert audit.events[-1].as_dict()["by"] == "ext"
 
 

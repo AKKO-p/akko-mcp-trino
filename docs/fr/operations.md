@@ -60,8 +60,9 @@ l'appel, et une requête n'attend pas Trino plus longtemps que son budget
 Chaque appel de `search_columns` lance jusqu'à `MCP_SEARCH_CONCURRENCY` requêtes de métadonnées à
 la fois dans Trino. Bornez-les par un groupe de ressources sur le `TRINO_SOURCE` du serveur, comme
 pour l'étiquette client de `profile_table`, ou posez `MCP_SEARCH_CONCURRENCY=1` pour lire un
-catalog à la fois. Le module [`trino-tags`](modules.md#trino-tags) étiquette chaque requête avec
-son tool, pour qu'un groupe de ressources cible les requêtes que les agents écrivent eux-mêmes.
+catalog à la fois. Le cœur étiquette chaque requête avec son tool (`TRINO_CLIENT_TAGS`, voir
+[Ce que reçoit Trino](#ce-que-reçoit-trino)), pour qu'un groupe de ressources cible les requêtes
+que les agents écrivent eux-mêmes.
 
 ## Refus
 
@@ -316,20 +317,82 @@ arrête la lecture au dernier proxy de confiance.
 | Mode | Jointure |
 |---|---|
 | tous les modes | `query_ids` de la ligne = `query_id` dans l'historique de Trino ; `trino_user` = le `user` de Trino ; `source` = `MCP_SERVER_NAME` ou `TRINO_SOURCE` |
-| avec `trino-tags` | chaque requête porte `request_id=<id>` et `tool=<tool>` dans ses client tags : le `request_id` de la ligne est dans les `clientTags` de Trino |
+| tous les modes, depuis 0.10.0 | le `request_id` de la ligne = le trace token de Trino, et il est dans sa client info et ses `clientTags` (voir [Ce que reçoit Trino](#ce-que-reçoit-trino)) |
 | tous les modes, depuis 0.10.0 | `sql_sha256` = le SHA-256 du texte que garde Trino |
 
 Ce que Trino a gardé de l'appel ci-dessus, et d'un second appel de la même requête que Trino a
 refusé (`/v1/query`) :
 
 ```text
-20261128_161517_00302_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FINISHED
-20261128_161518_00303_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FAILED PERMISSION_DENIED
+20261128_161517_00302_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FINISHED
+20261128_161518_00303_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FAILED PERMISSION_DENIED
 ```
 
 En mode `service`, Trino voit `TRINO_USER` pour tous les appelants : le `subject` et le
 `client_id` de la ligne sont la seule trace de qui a appelé. Gardez les lignes d'audit aussi
 longtemps que l'historique de Trino.
+
+### Ce que reçoit Trino
+
+Chaque requête qu'envoie un appel dit à Trino pour quel appel elle tourne. Trino le garde avec la
+requête : ses event listeners (HTTP, MySQL, Kafka, OpenLineage) et `/v1/query` le rendent, et un
+auditeur rejoint l'historique de Trino et les lignes d'audit sans rapprocher des heures.
+
+| Envoyé | Réglage (défaut) | Ce que garde Trino |
+|---|---|---|
+| `X-Trino-Trace-Token` : le `request_id` de l'appel | `TRINO_TRACE_TOKEN` (`request_id`) | le `traceToken` de la requête (`trace_token` dans la table de l'event listener MySQL) |
+| `X-Trino-Client-Info` : un JSON compact de l'appel, 1 Kio au plus | `TRINO_CLIENT_INFO` (`on`) | `clientInfo` (`client_info`) |
+| `X-Trino-Client-Tags` : `request_id=<id>`, `tool=<tool>` | `TRINO_CLIENT_TAGS` (`on`) | `clientTags` (`client_tags_json`) ; les sélecteurs des groupes de ressources s'y appliquent |
+| `/* akko-mcp-trino request_id='<id>' tool='<tool>' */` devant l'instruction | `TRINO_SQL_COMMENT` (`off`) | le texte de l'instruction, `query` |
+
+La client info d'un appel, en mode `jwt` :
+
+```json
+{"app":"akko-mcp-trino","v":"0.10.0","request_id":"7f3a2c19e0b84d6a9c1e5b2f8d4a6c03","tool":"execute_query","mcp_client":"mcp/0.1.0","client_id":"reporting-agent","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"}
+```
+
+Un champ vide est omis. `subject` vient en dernier, en mode `service` seulement : Trino y voit
+`TRINO_USER` pour tous les appelants, et la client info est le seul endroit de l'historique de
+Trino qui nomme qui a appelé ; dans les autres modes, le `user` de Trino est déjà l'appelant. Au-delà
+de 1 Kio, des champs sont retirés en partant de la fin. Chaque valeur est bornée et imprimable ;
+`mcp_client` est ce que le client MCP a déclaré, jamais vérifié, comme dans la ligne d'audit.
+
+Le commentaire sert à un audit qui garde l'instruction et rien d'autre, comme celui d'un moteur de
+policies. Il change le texte que garde Trino : `sql_sha256` est alors l'empreinte du texte
+commenté. Désactivé par défaut.
+
+Ces valeurs sont envoyées par le serveur, jamais reprises de la requête du client, mais Trino ne
+les authentifie pas : qui se connecte directement à Trino peut envoyer les mêmes en-têtes. L'id de
+requête de la ligne d'audit (`query_ids`) reste la jointure qui prouve quelle requête un appel a
+envoyée ; le trace token et les étiquettes retrouvent les requêtes d'un appel, et celles envoyées
+hors du serveur.
+
+Désactivé, chaque réglage rend les requêtes de 0.9.0 : `TRINO_TRACE_TOKEN=off`,
+`TRINO_CLIENT_INFO=off`, `TRINO_CLIENT_TAGS=off`. Les étiquettes du filtre par les droits de Trino
+(`mcp-gate`) et de `profile_table` (`mcp-profile`) sont envoyées dans tous les cas.
+
+#### Avec un plugin Ranger dans Trino
+
+Un plugin Ranger audite les décisions d'accès de Trino, pas les requêtes : ce qu'un auditeur
+trouve d'un appel dépend du plugin. Voici ce que chacun enregistre pour un appel à `execute_query`
+en mode `jwt`, avec `TRINO_SQL_COMMENT=on` :
+
+| Plugin | Ce que son audit garde de l'appel | Comment le rejoindre à la ligne d'audit |
+|---|---|---|
+| Celui de Trino (`access-control.name=ranger`, Trino 466 et suivants) | `reqUser` (l'appelant), `resource` et `action` de chaque décision, `evtTime` ; sur les décisions de données, `reqData` (l'instruction telle que Trino l'a reçue, commentaire compris), `cliType` (le client Trino) et `cliIP` (l'adresse du serveur) ; un enregistrement de la requête elle-même, `resType` `queryid`, dont la `resource` est l'id de requête de Trino | la `resource` de l'enregistrement `queryid` = une valeur de `query_ids` ; le commentaire dans `reqData` = `request_id` et `tool` |
+| Celui d'Apache Ranger 2.4 (`plugin-trino`) | `reqUser`, `resource`, `action`, `result`, `policy` et `evtTime` de chaque décision ; ni instruction, ni client, ni id de requête | `reqUser` = `trino_user`, et `evtTime` pendant l'appel (`ts` moins `duration_ms`) ; puis l'historique de Trino (trace token, étiquettes) donne le `request_id` |
+
+Une décision de données du plugin de Trino, pour un tel appel :
+
+```json
+{"repoType":203,"repo":"trino","reqUser":"alice","evtTime":"2026-11-28 16:15:17.000","access":"SelectFromColumns","resource":"tpch/tiny/nation/name","resType":"column","action":"select","result":1,"agent":"trino","policy":1,"enforcer":"ranger-acl","cliType":"Trino Python Client/0.340.0","cliIP":"198.51.100.20","reqData":"/* akko-mcp-trino request_id='7f3a2c19e0b84d6a9c1e5b2f8d4a6c03' tool='execute_query' */ SELECT name FROM tpch.tiny.nation ORDER BY 1","logType":"RangerAudit"}
+```
+
+Avec le plugin d'Apache Ranger 2.4, la même décision porte `reqUser`, `resource`, `resType`,
+`action`, `result`, `policy` et `evtTime`, et rien d'autre de l'appel : le commentaire n'y change
+rien, et la jointure passe par l'utilisateur et l'heure. En mode `service`, `reqUser` est
+`TRINO_USER` pour tous les appelants avec l'un comme l'autre plugin : l'historique de Trino (client
+info, `subject`) et la ligne d'audit disent qui a appelé.
 
 ### Envoyer les lignes à un SIEM
 
@@ -360,7 +423,7 @@ longtemps que l'historique de Trino.
 | Réglage | Test (un poste, stdio, `service`) | Production (HTTP, la chart) |
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr gardé par l'hôte | `json`, lu par le collecteur du cluster |
-| `MCP_EXTENSIONS` | `trino-tags` conseillé | `token-policy,trino-tags` (`token-policy` quand le fournisseur d'identité donne des scopes) |
+| `MCP_EXTENSIONS` | aucun (le cœur étiquette chaque requête) | `token-policy` quand le fournisseur d'identité donne des scopes |
 | `MCP_TRUSTED_PROXIES` | aucun | le contrôleur d'ingress ou le routeur ; la bordure pose `X-Request-Id` |
 | identité | `service`, annoncé au démarrage | `jwt` ou `impersonation`, porte stricte ; `service` seulement pour un compte technique nommé |
 | port de santé | aucun (stdio) | `networkPolicy.enabled: true`, `/metrics` ouvert à Prometheus seul |
@@ -371,7 +434,7 @@ Dans la chart, le profil de production s'écrit :
 ```yaml
 server:
   logFormat: json
-  extensions: [token-policy, trino-tags]
+  extensions: [token-policy]
   trustedProxies: ["10.128.0.0/14"]   # les pods du routeur ou du contrôleur d'ingress
 networkPolicy:
   enabled: true

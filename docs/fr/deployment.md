@@ -280,7 +280,7 @@ La chart nomme les modules dans `server.extensions`. Leurs propres réglages von
 
 ```yaml
 server:
-  extensions: [token-policy, trino-tags]
+  extensions: [token-policy]
 extraEnv:
   - name: MCP_ALLOWED_CLIENTS
     value: mcp-host

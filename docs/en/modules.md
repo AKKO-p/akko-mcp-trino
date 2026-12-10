@@ -3,8 +3,9 @@
 **English** · [Français](../fr/modules.md)
 
 The core ships three modules: `token-policy`, `fingerprint-audit` and `trino-tags`. Each is off
-until `MCP_EXTENSIONS` names it (comma-separated). Since 0.10.0, `fingerprint-audit` is an alias
-that adds nothing: the core writes its fields. In code, a module is an extension
+until `MCP_EXTENSIONS` names it (comma-separated). Since 0.10.0, `fingerprint-audit` and `trino-tags`
+are aliases that add nothing: the core writes the fields of the one and sends the tags of the
+other. In code, a module is an extension
 (`akko_mcp_trino.extensions.Extension`), loaded like any other.
 
 The order in `MCP_EXTENSIONS` matters when two modules or extensions touch the same thing:
@@ -83,13 +84,23 @@ fingerprint-audit: an alias since 0.10.0, it adds nothing: the core's audit line
 
 ## trino-tags
 
+Since 0.10.0 this module is an alias that adds nothing: the core tags every query of a call
+itself, by default (`TRINO_CLIENT_TAGS=on`), with the same tags, and a selector on them keeps
+matching. The name stays accepted in `MCP_EXTENSIONS`, and `--check` says that it does nothing:
+
+```text
+trino-tags: an alias since 0.10.0, it adds nothing: the core tags every query with request_id=<id> and tool=<tool> (TRINO_CLIENT_TAGS)
+```
+
 Every query of a call carries two client tags (`X-Trino-Client-Tags`), each only when known:
 `request_id=<id>`, the request id sent by the proxy or gateway in front of the server, or made by
 the server, and `tool=<tool>`. Trino keeps them with the query, so its query history, its
 resource groups and a policy engine that records them see which call of the server sent it.
+[What Trino receives](operations.md#what-trino-receives) lists the rest: trace token, client info
+and comment.
 
-The core keeps an incoming request id only when it is a plain identifier, and the module keeps a
-tool name only when it is one too, else `tool=other`. No comma and no `=` can therefore add a tag
+The core keeps an incoming request id only when it is a plain identifier, and keeps a tool name
+only when it is one too, else `tool=other`. No comma and no `=` can therefore add a tag
 of its own. The visibility filter's tag (`mcp-gate`) and the profile's tag (`mcp-profile`) come in
 addition.
 

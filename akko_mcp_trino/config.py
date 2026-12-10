@@ -45,6 +45,10 @@ def names_of(value: str) -> list[str]:
 # The formats of the server's log lines (MCP_LOG_FORMAT): Python's ``LEVEL:logger:message``,
 # or one JSON object a line.
 LOG_FORMATS = ("text", "json")
+# What each query tells Trino of the call it runs for (since 0.10.0): the trace token, the
+# client info, the client tags, a comment before the statement.
+TRACE_TOKEN_VALUES = ("request_id", "off")
+ON_OFF = ("on", "off")
 
 
 def proxy_networks(value: str) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
@@ -313,6 +317,15 @@ class Config:
     # Name the server gives Trino as the query source (X-Trino-Source); empty =
     # the server name, so an operator tells this server's queries apart in Trino's log.
     trino_source: str = ""
+    # What a query of a call tells Trino of it, for Trino's history, its event listeners and
+    # the policy engine's audit: X-Trino-Trace-Token (the request id, or off), X-Trino-Client-
+    # Info (a compact JSON of the call), the client tags request_id= and tool=, and a comment
+    # before the statement (off by default: the only carrier that reaches a policy engine's
+    # audit that keeps the statement and no tag).
+    trino_trace_token: str = "request_id"
+    trino_client_info: str = "on"
+    trino_client_tags: str = "on"
+    trino_sql_comment: str = "off"
     # Time budget of one query, in seconds, enforced by this server: past it the
     # query is cancelled in Trino. 0 leaves the limit to Trino's own settings.
     query_timeout_seconds: float = 60.0
@@ -648,6 +661,18 @@ class Config:
                 f"MCP_SQL_PARSE_WORKERS={self.sql_parse_workers}: statements are parsed by 1 "
                 "worker process or more"
             )
+        if self.trino_trace_token not in TRACE_TOKEN_VALUES:
+            found.append(
+                f"TRINO_TRACE_TOKEN={self.trino_trace_token!r}: expected one of "
+                f"{', '.join(TRACE_TOKEN_VALUES)}"
+            )
+        for setting, switch in (
+            ("TRINO_CLIENT_INFO", self.trino_client_info),
+            ("TRINO_CLIENT_TAGS", self.trino_client_tags),
+            ("TRINO_SQL_COMMENT", self.trino_sql_comment),
+        ):
+            if switch not in ON_OFF:
+                found.append(f"{setting}={switch!r}: expected on or off")
         if self.log_format not in LOG_FORMATS:
             found.append(
                 f"MCP_LOG_FORMAT={self.log_format!r}: expected one of {', '.join(LOG_FORMATS)}"
@@ -1054,6 +1079,10 @@ class Config:
             trino_verify=os.environ.get("TRINO_VERIFY", "true"),
             trino_request_timeout=float(os.environ.get("TRINO_REQUEST_TIMEOUT_SECONDS", "30")),
             trino_source=os.environ.get("TRINO_SOURCE", ""),
+            trino_trace_token=os.environ.get("TRINO_TRACE_TOKEN", "request_id").strip().lower(),
+            trino_client_info=os.environ.get("TRINO_CLIENT_INFO", "on").strip().lower(),
+            trino_client_tags=os.environ.get("TRINO_CLIENT_TAGS", "on").strip().lower(),
+            trino_sql_comment=os.environ.get("TRINO_SQL_COMMENT", "off").strip().lower(),
             query_timeout_seconds=float(os.environ.get("TRINO_QUERY_TIMEOUT_SECONDS", "60")),
             trino_identity_mode=os.environ.get("TRINO_IDENTITY_MODE", "jwt").lower(),
             trino_password=os.environ.get("TRINO_PASSWORD", ""),
