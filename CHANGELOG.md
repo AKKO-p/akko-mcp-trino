@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows
 - `AuditEvent` has the fields of the fingerprint, and `AuditEvent.of_call(call, principal)` fills them from the record of a call. An extension's field named like one of them, or like `audit_version`, `instance`, `seq`, `transport` or `line_cut`, is dropped and counted in `extra_dropped`.
 - `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
 - Docs: example values and wording cleaned up.
+- Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
 
 ### Fixed
 - The read-only check accepts `SHOW CATALOGS`, `SHOW SCHEMAS`, `SHOW TABLES`, `SHOW COLUMNS` and an opened `SHOW STATS` again with sqlglot 30.37.0 and later, which parse them in the Trino dialect as a structured `Show` rather than an opaque command: a SHOW is decided by its words whatever tree the parser builds, a write below it refuses it, and it names no table for the audit; nothing more is accepted than before.
