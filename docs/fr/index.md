@@ -42,6 +42,7 @@ Ces pages décrivent `main`. La documentation d'une version publiée se trouve �
 | [Configuration](configuration.md) | chaque variable, par thème, avec sa valeur par défaut et ses limites |
 | [Sécurité](security.md) | ce que couvre la lecture seule, Trino d'abord, les instructions qu'un agent peut envoyer |
 | [Exploitation](operations.md) | groupes de ressources, refus, avertissements, audit, santé, métriques, montées de version |
+| [Guide d'audit](audit.md) | ce que contient la piste, relier un appel à Trino et à Ranger, ECS, OCSF et OpenTelemetry, DORA |
 | [Plusieurs instances et dimensionnement](scaling.md) | révisions du protocole et affinité, dimensionner un réplica, un arrêt propre, mises à jour, autoscaling |
 | [Politique de versions](versioning.md) | numéros de version, ce qui peut casser, durée de prise en charge |
 
