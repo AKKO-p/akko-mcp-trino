@@ -21,6 +21,7 @@ All notable changes to this project are documented here. The format follows
 - `MCP_LOG_LEVEL` (`INFO`) sets the level of the technical log lines, `MCP_SDK_LOG_LEVEL` (`WARNING`) that of the MCP SDK's loggers. The audit has a handler of its own and is written at every level; a line it fails to write is counted. The libraries that write request URLs or bodies (`httpx`, `httpcore`, `httpx2`, `httpcore2`, `urllib3`, `trino`, `sse_starlette`) never go below `WARNING`, so that no level writes a statement, a token or a value read. `--check` says the levels, and what the SDK writes below `WARNING`.
 - The images write the commit they are built from in the package (build argument `BUILD_COMMIT`, which the release passes); nothing at run time changes it.
 - Docs: the settings for Okta and Microsoft Entra ID, on the server and on Trino ([`docs/en/identity-providers.md`](docs/en/identity-providers.md)).
+- `MCP_OTEL=off|on` (`off` by default) and the `otel` extra (the OpenTelemetry SDK and its OTLP/HTTP exporter). With `on`, the server sends its own spans to the exporter the standard `OTEL_*` variables set: a `SERVER` span a request (`tools/call execute_query`) under the client's trace, and a `CLIENT` span a Trino query of a tool call (`SELECT tpch.tiny.nation`), which sends Trino its own `traceparent`, with `trino.query_id`. A span carries codes, never a message, a statement, the arguments or result of a tool, a subject, a client id or an address; `akko.mcp_trino.request_id` joins it to the audit line. Without the extra, `on` refuses to start. `server_start` says `otel`.
 
 ### Changed
 - `trino-tags` is an alias: the core tags every query of a call (`TRINO_CLIENT_TAGS`, on by default). Named in `MCP_EXTENSIONS`, it is still accepted, adds nothing, and `--check` says so. A resource group selector on `tool=<tool>` or `request_id=<id>` keeps matching, now without the module.
@@ -29,6 +30,7 @@ All notable changes to this project are documented here. The format follows
 - `mcp.audit` no longer propagates to the root logger: `configure_logging` gives it a handler of its own. A handler added to the root logger to read the audit no longer receives it; add it to `mcp.audit`. `LoggingAudit(..., metrics=)` counts the lines it writes.
 - `LoggingAudit(logger, transport=...)` numbers its lines and bounds them; `last_seq` gives the number of the last one. `start(fields)` and `stop(reason)` write the lines of the start and the stop; `build_server(..., tools_exposed=)` receives the tools the server exposes.
 - Docs: example values and wording cleaned up.
+- The MCP SDK's span middleware is removed from the server, whatever `MCP_OTEL` says: an OpenTelemetry SDK that the platform installs no longer receives the SDK's spans, whose status carried the message of an unexpected exception.
 - Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
 
 ### Fixed

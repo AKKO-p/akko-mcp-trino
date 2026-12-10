@@ -59,6 +59,9 @@ dev = ["pytest", "pytest-cov", "ruff", "mypy", "pip-audit"]
 # compiler (Basic and Knox); `atlas-kerberos` adds the Kerberos bindings, built from source.
 atlas = ["akko-mcp-trino-atlas==0.9.0"]
 atlas-kerberos = ["akko-mcp-trino-atlas[kerberos]==0.9.0"]
+# MCP_OTEL=on: the OpenTelemetry SDK and its OTLP/HTTP exporter (no gRPC), at the release of the
+# OpenTelemetry API the MCP SDK brings.
+otel = ["opentelemetry-sdk>=1.45,<2", "opentelemetry-exporter-otlp-proto-http>=1.45,<2"]
 
 [project.scripts]
 akko-mcp-trino = "akko_mcp_trino.__main__:main"

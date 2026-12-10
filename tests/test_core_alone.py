@@ -83,6 +83,7 @@ CORE_MODULES = {
     "search",
     "server",
     "shutdown",
+    "spans",
     "sql_guard",
     "testing/__init__",
     "testing/context_contract",

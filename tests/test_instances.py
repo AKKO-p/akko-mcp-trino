@@ -555,15 +555,29 @@ def test_sigterm_without_a_delay_closes_connections_and_stops_at_once():
     _until(lambda: server.should_exit, seconds=5)
 
 
-def test_sigterm_serves_the_delay_then_stops_and_a_second_one_stops_at_once():
+def test_sigterm_serves_the_delay_then_stops_and_a_second_one_stops_at_once(monkeypatch):
+    from sse_starlette.sse import AppStatus
+
+    # uvicorn's handle_exit, which each stop below ends in, must not mark the event streams of
+    # the process to end; and the first signal's stop, a delay later, comes within the test.
+    monkeypatch.setattr(AppStatus, "enable_automatic_graceful_drain", False)
     server = _server_object(0.3)
     server.handle_exit(signal.SIGTERM, None)
     assert server._drain.closing() and not server.should_exit
     _until(lambda: server.should_exit, seconds=5)
-    later = _server_object(30)
+    later = _server_object(1)
     later.handle_exit(signal.SIGTERM, None)
     later.handle_exit(signal.SIGTERM, None)
     assert later.should_exit
+    _until(
+        lambda: (
+            not [
+                t for t in threading.enumerate() if getattr(t, "_target", None) == later._stop_later
+            ]
+        ),
+        seconds=5,
+    )
+    assert not AppStatus.should_exit
 
 
 def test_event_streams_are_kept_on_sigterm():

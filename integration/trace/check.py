@@ -38,6 +38,9 @@ SERVERS = {
     "quiet": "http://mcp-quiet:3000/mcp",
     "log-error": "http://mcp-log-error:3000/mcp",
     "log-debug": "http://mcp-log-debug:3000/mcp",
+    "otel": "http://mcp-otel:3000/mcp",
+    "otel-agent": "http://mcp-otel-agent:3000/mcp",
+    "otel-off": "http://mcp-otel-off:3000/mcp",
     "ranger": "http://mcp-ranger:3000/mcp",
     "ranger24": "http://mcp-ranger24:3000/mcp",
 }
@@ -171,15 +174,18 @@ def client_meta() -> dict:
     return meta
 
 
-async def traced_call(url: str, request_id: str, bearer: str, meta, headers: dict) -> dict:
-    """One execute_query with ``meta`` in its _meta and ``headers`` on every HTTP request."""
+async def traced_call(
+    url: str, request_id: str, bearer: str, meta, headers: dict, sql: str = CANARY_SQL
+) -> dict:
+    """One execute_query of ``sql`` with ``meta`` in its _meta and ``headers`` on every HTTP
+    request."""
     http = create_mcp_http_client(
         headers={"X-Request-Id": request_id, "Authorization": f"Bearer {bearer}", **headers}
     )
     async with streamable_http_client(url, http_client=http) as (read, write, *_):
         async with ClientSession(read, write) as s:
             await s.initialize()
-            reply = await s.call_tool("execute_query", {"sql": CANARY_SQL}, meta=meta)
+            reply = await s.call_tool("execute_query", {"sql": sql}, meta=meta)
             return {"meta_sent": meta, "headers_sent": headers, "reply_ok": not reply.is_error}
 
 
@@ -259,6 +265,63 @@ def step_metrics_levels() -> None:
                 "reply_ok": anyio.run(plain_call, SERVERS[server], rid, alice, sql),
             }
         SENT[f"metrics-{server}"] = {"text": metrics_text(f"mcp-{server}")}
+
+
+# MCP_OTEL: the trace each call says it belongs to, one per server and outcome, and the query API
+# of the collector the spans go to (Jaeger).
+JAEGER = "http://jaeger:16686/api"
+OTEL_CALLS = {
+    "trace-otel-on": ("otel", "5a1f0c3e9b7d4e2a8c6b1d3f5e7a9c01", CANARY_SQL),
+    "trace-otel-on-refused": ("otel", "5a1f0c3e9b7d4e2a8c6b1d3f5e7a9c02", REFUSED_SQL),
+    "trace-otel-agent": ("otel-agent", "5a1f0c3e9b7d4e2a8c6b1d3f5e7a9c03", CANARY_SQL),
+    "trace-otel-off": ("otel-off", "5a1f0c3e9b7d4e2a8c6b1d3f5e7a9c04", CANARY_SQL),
+}
+
+
+def jaeger_trace(trace_id: str, services: set[str], seconds: float = 90) -> dict:
+    """The trace ``trace_id`` as the collector holds it, once it has spans of each of
+    ``services``; what it holds at the end of ``seconds`` otherwise (empty when nothing)."""
+    end, found = time.monotonic() + seconds, {}
+    while True:
+        r = httpx.get(f"{JAEGER}/traces/{trace_id}", timeout=20)
+        if r.status_code == 200 and r.json().get("data"):
+            found = r.json()["data"][0]
+            names = {p["serviceName"] for p in found.get("processes", {}).values()}
+            if services <= names:
+                return found
+        if time.monotonic() > end:
+            return found
+        time.sleep(3)
+
+
+def step_otel() -> None:
+    """MCP_OTEL: a call to the server with its own spans (one that answers, one Trino refuses),
+    to the server under an OpenTelemetry agent with MCP_OTEL=on, then off; each trace as the
+    collector holds it, Trino's spans included."""
+    alice = token("alice")
+    for rid, (server, trace_id, sql) in OTEL_CALLS.items():
+        meta = {"traceparent": f"00-{trace_id}-{CLIENT_SPAN}-01"}
+        SENT[rid] = {
+            "server": server,
+            "trace_id": trace_id,
+            **anyio.run(traced_call, SERVERS[server], rid, alice, meta, {}, sql),
+        }
+    wanted = {
+        "trace-otel-on": {"akko-mcp-trino", "trino"},
+        "trace-otel-on-refused": {"akko-mcp-trino"},
+        "trace-otel-agent": {"akko-mcp-trino-agent", "trino"},
+    }
+    for rid, services in wanted.items():
+        trace = jaeger_trace(SENT[rid]["trace_id"], services)
+        with open(f"{OUT}/otel-{rid}.json", "w") as out:
+            json.dump(trace, out, indent=1)
+    # The server under the agent with MCP_OTEL=off: by the time the others arrived, nothing of
+    # it has, neither under the client's trace nor under its service name.
+    off = jaeger_trace(OTEL_CALLS["trace-otel-off"][1], {"never"}, seconds=10)
+    with open(f"{OUT}/otel-trace-otel-off.json", "w") as out:
+        json.dump(off, out, indent=1)
+    # The services the collector has spans of (its API v3: {"services": [...]}).
+    SENT["otel-services"] = httpx.get(f"{JAEGER}/v3/services", timeout=20).json()
 
 
 def step_trino_receives() -> None:
@@ -347,6 +410,7 @@ STEPS = {
     "trace-context": step_trace_context,
     "trino-receives": step_trino_receives,
     "metrics-levels": step_metrics_levels,
+    "otel": step_otel,
     "ranger": step_ranger,
     "perf": step_perf,
 }

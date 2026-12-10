@@ -26,7 +26,7 @@ from typing import Any
 
 import uvicorn
 
-from . import OTEL_DROPPED, __version__
+from . import OTEL_DROPPED, __version__, spans
 from .app import build_asgi_app, run_stdio, transports_supported
 from .audit import AUDIT_VERSION, MAX_LINE_BYTES, LoggingAudit
 from .auth import accepted_audiences, build_auth
@@ -102,7 +102,7 @@ def check_config(config: Config, *, strict: bool = False) -> int:
 
     With ``strict``, a context provider that reports itself unreachable (a check line
     that starts with ``UNREACHABLE:``) also makes it 2."""
-    problems: list[str] = list(config.problems())
+    problems: list[str] = [*config.problems(), *spans.problems(config)]
     extensions: list[Extension] = []
     loaded = True
     try:
@@ -209,6 +209,7 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         + (" (all nine)" if not config.tools_restricted() else "")
         + (f"; excluded: {config.exclude_tools}" if config.exclude_tools.strip() else ""),
         f"tool plugins: {config.tool_plugins or 'none'}",
+        spans.check_line(config),
         f"extensions: {', '.join(extension_names(config.extensions)) or 'none'}",
         *[line for ext in extensions for line in ext.check_lines()],
         f"context: {', '.join(provider_names(config.context_providers)) or 'none'} "
@@ -278,6 +279,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
     audit = LoggingAudit(transport=config.transport, metrics=metrics)
+    if not spans.problems(config):  # a problem stops build_server below, which says it
+        spans.start(config)
 
     started: list[ContextSetup] = []
     closing: list[bool] = []
@@ -355,6 +358,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
     finally:
         audit.stop(stop_reason(config.transport, ended))
         close_context()
+        spans.stop()
 
 
 def _serve(  # pragma: no cover - process glue, proven by running it
