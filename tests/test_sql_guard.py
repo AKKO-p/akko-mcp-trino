@@ -105,9 +105,9 @@ def test_is_read_only_sql_blocks_edge_cases_the_prefix_filter_missed(sql):
     ],
 )
 def test_write_nested_anywhere_in_the_tree_is_refused(sql):
-    """Found by the live adversarial proof on 12 September 2026: the guard only
-    looked at the root node, so a write wrapped in a CTE reached Trino. Trino
-    happened to refuse it as a syntax error; the guard must not rely on that."""
+    """A guard that only looks at the root node lets a write wrapped in a CTE
+    reach Trino. Trino may refuse it as a syntax error; the guard must not rely
+    on that."""
     from akko_mcp_trino.sql_guard import is_read_only_sql
 
     assert is_read_only_sql(sql) is False
@@ -125,9 +125,8 @@ def test_write_nested_anywhere_in_the_tree_is_refused(sql):
     ],
 )
 def test_explain_of_a_write_or_explain_analyze_is_refused(sql):
-    """Found on 13 September 2026 while reading another server's guard: sqlglot
-    parses EXPLAIN as an opaque Command, and Trino's EXPLAIN ANALYZE executes
-    the statement it explains. `EXPLAIN ANALYZE INSERT …` was a write that passed."""
+    """sqlglot parses EXPLAIN as an opaque Command, and Trino's EXPLAIN ANALYZE
+    executes the statement it explains: `EXPLAIN ANALYZE INSERT …` is a write."""
     from akko_mcp_trino.sql_guard import is_read_only_sql
 
     assert is_read_only_sql(sql) is False
@@ -163,8 +162,7 @@ def test_explain_of_a_read_is_allowed_once_opened(sql):
     ],
 )
 def test_table_functions_are_refused(sql):
-    """Found on 23 September 2026, proven on the live on 24 September: a
-    connector table function such as `system.query` sends raw SQL to the source
+    """A connector table function such as `system.query` sends raw SQL to the source
     under the connector's own account, so Trino applies neither row filters nor
     column masks. The engine policy refuses it too; the guard refuses every
     table function, fail closed."""
@@ -255,7 +253,8 @@ def test_qualified_reads_pass_whatever_the_session_catalog(sql):
     ],
 )
 def test_a_show_that_names_the_system_catalog_is_refused(sql):
-    """SHOW is not structured by the parser: a `system` anywhere in its names refuses it."""
+    """A SHOW goes by its words, whatever tree the parser builds: a `system` anywhere in its
+    names refuses it."""
     from akko_mcp_trino.sql_guard import is_read_only_sql
 
     assert is_read_only_sql(sql) is False
@@ -650,3 +649,94 @@ def test_an_explain_of_an_explain_is_refused(sql, monkeypatch):
     assert sql_guard.referenced_tables(parsed) == []
     assert sql_guard.tables_for_column(parsed, "x") == []
     assert len(texts) <= 2
+
+
+# ---- a SHOW is decided by its words, whether sqlglot parses it as a Command or a Show
+
+from sqlglot import exp  # noqa: E402
+
+from akko_mcp_trino.sql_guard import (  # noqa: E402
+    EXTRA_READ_COMMANDS,
+    ParsedSQL,
+    column_scope,
+    is_read_only_sql,
+)
+
+
+def _with_tree(sql: str, tree: exp.Expr) -> ParsedSQL:
+    """``sql`` whose parse is ``tree``, as one sqlglot version or another would build it."""
+    parsed = ParsedSQL(sql)
+    parsed._trees[parsed.text] = [tree]
+    return parsed
+
+
+_SHOW_TREES = [
+    ("SHOW CATALOGS", exp.Show(this="CATALOGS")),
+    ("SHOW SCHEMAS FROM demo", exp.Show(this="SCHEMAS", from_=exp.to_table("demo"))),
+    ("SHOW TABLES FROM demo.crm", exp.Show(this="TABLES", from_=exp.to_table("demo.crm"))),
+    (
+        "SHOW COLUMNS FROM demo.crm.orders",
+        exp.Show(this="COLUMNS", from_=exp.to_table("demo.crm.orders")),
+    ),
+]
+
+
+@pytest.mark.parametrize("sql, show", _SHOW_TREES)
+def test_a_show_has_the_same_verdict_as_a_command_or_as_a_show(sql, show):
+    command = exp.Command(this="SHOW", expression=exp.Literal.string(sql.split(None, 1)[1]))
+    for tree in (command, show):
+        assert is_read_only_sql(_with_tree(sql, tree)) is True
+        assert is_read_only_sql(_with_tree(sql, tree), session_catalog="system") is True
+        assert referenced_tables(_with_tree(sql, tree)) == []
+        assert column_scope(_with_tree(sql, tree)).tables == ()
+
+
+@pytest.mark.parametrize(
+    "sql, show",
+    [
+        (
+            "SHOW TABLES FROM system.runtime",
+            exp.Show(this="TABLES", from_=exp.to_table("system.runtime")),
+        ),
+        (
+            "SHOW STATS FOR demo.crm.orders",
+            exp.Show(this="STATS", target=exp.to_table("demo.crm.orders")),
+        ),
+        ("SHOW TABLES", exp.Show(this="TABLES")),
+    ],
+)
+def test_a_structured_show_still_goes_by_the_allow_list_and_the_system_catalog(sql, show):
+    session = "system" if sql == "SHOW TABLES" else None
+    assert is_read_only_sql(_with_tree(sql, show), session_catalog=session) is False
+
+
+def test_a_structured_show_with_a_write_below_it_is_refused():
+    write = exp.Delete(this=exp.to_table("demo.crm.orders"))
+    show = exp.Show(this="TABLES", from_=exp.to_table("demo.crm"), like=write)
+    assert is_read_only_sql(_with_tree("SHOW TABLES FROM demo.crm", show)) is False
+
+
+def test_a_show_tree_on_a_statement_that_is_not_a_show_is_refused():
+    # The words decide the kind: a Show tree under other words is not a SHOW.
+    assert (
+        is_read_only_sql(_with_tree("DELETE FROM demo.crm.orders", exp.Show(this="TABLES")))
+        is False
+    )
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SHOW TABLES FROM demo.crm; DROP TABLE demo.crm.orders",
+        "SHOW CATALOGS; DELETE FROM demo.crm.orders",
+        "SHOW COLUMNS FROM demo.crm.orders; INSERT INTO demo.crm.orders VALUES (1)",
+        "SHOW SCHEMAS FROM demo LIKE 'x'; CREATE TABLE demo.crm.t (a int)",
+        "SHOW STATS FOR demo.crm.orders; UPDATE demo.crm.orders SET a = 1",
+        "/* c */ SHOW TABLES FROM demo.crm; MERGE INTO demo.crm.orders USING demo.crm.x ON true "
+        "WHEN MATCHED THEN DELETE",
+    ],
+)
+def test_a_write_dressed_as_a_show_is_refused(sql):
+    opened = frozenset(EXTRA_READ_COMMANDS)
+    assert is_read_only_sql(sql) is False
+    assert is_read_only_sql(sql, extra_reads=opened) is False

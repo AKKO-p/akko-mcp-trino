@@ -1,4 +1,4 @@
-# Disposable fixtures for the chart's live proof: a single-node Trino (tpch catalog, heap
+# Disposable fixtures for the chart's integration test: a single-node Trino (tpch catalog, heap
 # at most 80 % of 1200 MiB) and a static JWKS endpoint standing in for the identity
 # provider. Both are removed with the namespace (run.sh) or one by one (openshift.sh).
 apiVersion: apps/v1

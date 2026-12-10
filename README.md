@@ -52,11 +52,11 @@ leaves one audit line.
 > With Keycloak, set `MCP_JWT_USER_CLAIM=preferred_username` before upgrading. See
 > [MIGRATING.md](https://github.com/AKKO-p/akko-mcp-trino/blob/main/MIGRATING.md#from-07-to-08), and [Upgrading](https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/en/operations.md#upgrading) for other versions.
 
-## Understand in five steps
+## Understand in four steps
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-1-problem-dark.svg">
-  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-1-problem-light.svg" alt="Carol, an analyst, asks for the list of customers. In an illustrative setup with a service account with broad rights, Trino sees mcp-svc and returns 10 customers with unmasked emails. With akko-mcp-trino in its default jwt mode, Trino sees carol_analyst and returns 5 European customers with masked emails, as in the sandbox.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-1-problem-dark.svg">
+  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-1-problem-light.svg" alt="Carol, an analyst, asks for the list of customers. In an illustrative setup with a service account with broad rights, Trino sees mcp-svc and returns 10 customers with unmasked emails. With akko-mcp-trino in its default jwt mode, Trino sees carol_analyst and returns 5 European customers with masked emails, as in the sandbox.">
 </picture>
 
 An agent connected through one service account with broad rights reaches Trino under that
@@ -65,41 +65,31 @@ sandbox's policy would refuse such an account. akko-mcp-trino brings Carol's own
 and the rules Trino already has do the rest.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-2-who-sees-what-dark.svg">
-  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-2-who-sees-what-light.svg" alt="The same query by three sandbox users, through the same MCP client. alice_admin gets the 10 customers unmasked. carol_analyst gets the 5 European customers with masked emails. dave_viewer is refused by Trino: Access Denied: Cannot select from columns [country, full_name, id, email] in table or view demo.crm.customers.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-2-who-sees-what-dark.svg">
+  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-2-who-sees-what-light.svg" alt="The same query by three sandbox users, through the same MCP client. alice_admin gets the 10 customers unmasked. carol_analyst gets the 5 European customers with masked emails. dave_viewer is refused by Trino: Access Denied: Cannot select from columns [country, full_name, id, email] in table or view demo.crm.customers.">
 </picture>
 
 The same query from the three users of the sandbox, through the same MCP client and the same
 server. Trino applies the sandbox's OPA policy to each of them; the server copies no rule.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-3-step-by-step-dark.svg">
-  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-3-step-by-step-light.svg" alt="A real trial of Mistral on 0.7.0, in six steps. It asks which customer segment holds the largest total account balance, searches with four words and gets matches word by word, joins on a column that does not exist, reads the server's hint, reads the columns of customers with describe_table, fixes the join and gets business, 17620.75.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-3-step-by-step-dark.svg">
+  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-3-step-by-step-light.svg" alt="An agent, in six steps. It asks which customer segment holds the largest total account balance, searches with four words and gets matches word by word, joins on a column that does not exist, reads the server's hint, reads the columns of customers with describe_table, fixes the join and gets business, 17620.75.">
 </picture>
 
-A real trial, tool call by tool call: Mistral on 0.7.0 looks for the segment with the largest
-balance. The search matches word by word, the error on a wrong join names the table to read, and
-the agent fixes its join. Every tool answer shown is the server's, replayed in the sandbox.
+Tool call by tool call: an agent looks for the segment with the largest balance. The search
+matches word by word, the error on a wrong join names the table to read, and the agent fixes its
+join.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-4-identity-modes-dark.svg">
-  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-4-identity-modes-light.svg" alt="Three questions pick an identity mode: token exchange gives jwt, a Trino impersonation rule gives impersonation, a server on one person's machine with Trino's OAuth2 login gives oauth2, otherwise service. The four modes are drawn on the same grid of MCP host, server and Trino; service, one account for everyone, is marked in amber.">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-4-identity-modes-dark.svg">
+  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/understand-4-identity-modes-light.svg" alt="Three questions pick an identity mode: token exchange gives jwt, a Trino impersonation rule gives impersonation, a server on one person's machine with Trino's OAuth2 login gives oauth2, otherwise service. The four modes are drawn on the same grid of MCP host, server and Trino; service, one account for everyone, is marked in amber.">
 </picture>
 
 Four identity modes, from the safest to the simplest. `jwt` is the default; `service` gives
 every caller the same account and is used only when you name it.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-5-measurements-dark.svg">
-  <img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/v0.7.0/docs/images/understand-5-measurements-light.svg" alt="Mistral answers correctly 62.5% of the time on 0.6.1 and 70% on 0.7.0, Claude 93.3% on both. Mistral goes from 5.8 to 3.0 tool calls per question, Claude from 8.5 to 4.9. Mistral varies more between runs than the gap between versions, and input tokens rise by about 41%.">
-</picture>
-
-The same five business questions, put to Mistral and to Claude, on 0.6.1 and on 0.7.0. Mistral
-varies more from one run to the next than the gap between the versions, and 0.7.0 sends about 41%
-more input tokens per question, because its tool descriptions are longer. The harness and its
-reports are in [akko-sandbox](https://github.com/AKKO-p/akko-sandbox/tree/main/agent/reports).
-
-The interactive version of these five steps is on
+The interactive version of these steps is on
 [akko-ai.com/en/docs/understand](https://akko-ai.com/en/docs/understand/) (also
 [en français](https://akko-ai.com/docs/comprendre/)).
 

@@ -394,7 +394,7 @@ def _serve(cfg, provider):
 def test_jwt_mode_on_the_real_sdk_sends_trino_the_exchanged_token_not_the_callers(monkeypatch):
     """The whole chain on the real SDK: the caller's token is verified at the door,
     exchanged at the identity provider (a stand-in here), and Trino receives the token
-    issued for it, never the caller's. The live proof against Keycloak and Trino is in
+    issued for it, never the caller's. The integration test against Keycloak and Trino is in
     ``integration/``."""
     import akko_mcp_trino.token_exchange as te
     import akko_mcp_trino.trino_client as tc
