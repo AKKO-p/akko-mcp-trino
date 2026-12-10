@@ -4,6 +4,11 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+- Docs: the README images and the demo recording show the sandbox's renamed fictional customer.
+
 ## [0.9.0] - 2026-11-30
 
 ### Added
