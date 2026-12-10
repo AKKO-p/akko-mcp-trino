@@ -317,8 +317,8 @@ What Trino kept of the call above, and of a second call of the same request that
 (`/v1/query`):
 
 ```text
-20261128_161517_00302_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FINISHED
-20261128_161518_00303_qyb4k user=A12345 source=trino-mcp clientTags=['request_id=preuve-087-appel', 'tool=execute_query'] FAILED PERMISSION_DENIED
+20261128_161517_00302_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FINISHED
+20261128_161518_00303_qyb4k user=alice source=trino-mcp traceToken=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03 clientTags=['request_id=7f3a2c19e0b84d6a9c1e5b2f8d4a6c03', 'tool=execute_query'] FAILED PERMISSION_DENIED
 ```
 
 In `service` mode, Trino sees `TRINO_USER` for every caller: the line's `subject` and `client_id`
