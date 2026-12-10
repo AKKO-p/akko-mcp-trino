@@ -127,40 +127,40 @@ still says when it was written. A later minor release may make `json` the defaul
 
 ### A tool call
 
-Every tool call, a plugin's included, writes one line. Here is a real one, in `json`, in `jwt`
+Every tool call, a plugin's included, writes one line. Here is one, in `json`, in `jwt`
 mode, from a client of the 2025-11-25 revision with a session (`MCP_STATELESS_HTTP=false`), put on
 several lines for reading (the server writes it on one). The fields up to `query_ids` are those
 of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line):
 
 ```json
 {
-  "ts": "2026-12-09T21:01:54.069Z",
+  "ts": "2026-11-28T16:15:17.269Z",
   "level": "INFO",
   "logger": "mcp.audit",
   "event": "tool_call",
-  "request_id": "trace-pr1-stateful-2025",
+  "request_id": "7f3a2c19e0b84d6a9c1e5b2f8d4a6c03",
   "tool": "execute_query",
   "subject": "alice",
-  "client_id": "mcp-host",
+  "client_id": "reporting-agent",
   "mcp_client": "mcp/0.1.0",
-  "client_ip": "172.22.0.9",
+  "client_ip": "198.51.100.7",
   "identity_mode": "jwt",
   "trino_user": "alice",
   "ok": true,
   "error": "",
   "duration_ms": 345,
-  "query_ids": ["20261209_210153_00007_tatyz"],
+  "query_ids": ["20261128_161517_00302_qyb4k"],
   "protocol_version": "2025-11-25",
   "rpc_id": "2",
-  "mcp_session": "b5edad2b136ac9d3",
-  "token_id": "onrtro:3fe4b21c-5eb4-66bc-a196-69cb81e952d6",
-  "sql_sha256": "86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff",
+  "mcp_session": "9c4f1a2e7b3d5068",
+  "token_id": "jti-0001",
+  "sql_sha256": "f0359bcef53a8cf104088dca1e2a2ff02ef3c9a2cbd35210117e0e02dce5b93c",
   "tables": ["tpch.tiny.nation"],
   "rows": 25,
   "truncated": false,
   "metadata_served": [],
   "audit_version": 2,
-  "instance": "72d2b7581b2b",
+  "instance": "3c9e1f7a2b64",
   "seq": 1,
   "transport": "streamable-http"
 }
@@ -208,10 +208,10 @@ JSON schema of a line, checked by the tests against the lines the server writes.
 Every request refused before a tool runs writes one line, with `"event":"refused"`, and counts in
 `mcp_trino_request_refusals_total{reason}`: at the door, and for a tool call the server's limits
 refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-once-and-rate-limits)).
-A real line, a request without a token, the fifth line of its process:
+An example line, a request without a token, the fifth line of its process:
 
 ```json
-{"ts":"2026-12-09T21:01:57.412Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"trace-pr1-refused","reason":"missing_token","status":401,"client_ip":"172.22.0.9","subject":"","client_id":"","audit_version":2,"instance":"418e01530521","seq":5,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http"}
 ```
 
 | Field | Meaning |

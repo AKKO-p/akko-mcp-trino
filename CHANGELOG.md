@@ -11,7 +11,7 @@ All notable changes to this project are documented here. The format follows
 - Every audit line, a refusal's included, ends with `audit_version`, `instance` (12 hexadecimal digits drawn when the process starts), `seq` (the rank of the line in the process, from 1, every line counted) and `transport`. A gap in `seq` within one `instance` is a line lost between the server and the store, which a SIEM can detect without any state of its own.
 - A serialized audit line never exceeds 15 000 bytes, under the 16 KiB at which container runtimes split a log line: past it, the names of `metadata_served`, then `tables`, then `query_ids` are dropped from the end, counted in their `_cut` field, and `line_cut` is `true`. A value is never cut in two.
 - `docs/audit-schema-v2.json`: the JSON schema of an audit line, which the tests check against the lines the server writes.
-- `integration/trace/`: the live proof of the traceability of the audit line, on top of the integration suite (four identity setups, stdio and HTTP, the two revisions of MCP).
+- `integration/trace/`: integration checks of the traceability of the audit line, on top of the integration suite (four identity setups, stdio and HTTP, the two revisions of MCP).
 
 ### Changed
 - `fingerprint-audit` is an alias: the core writes its fields. Named in `MCP_EXTENSIONS`, it is still accepted, adds nothing, and `--check` says so. `FINGERPRINT_FIELDS`, `FingerprintEvent` and `FingerprintAudit` stay importable: the core's fields, the core's event and a sink that hands each event on.
