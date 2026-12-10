@@ -254,6 +254,7 @@ class TrinoSpan:
     ``traceparent`` sent to Trino; ``ended`` says how it ended."""
 
     def __init__(self, span: Any) -> None:
+        """Wrap ``span``, a recording one or not, and compute the headers it sends."""
         self._span = span
         context = span.get_span_context()
         self.headers = {
