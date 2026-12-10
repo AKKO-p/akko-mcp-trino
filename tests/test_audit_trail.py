@@ -818,7 +818,7 @@ def test_the_mcp_client_is_bound_from_what_it_declared(monkeypatch):
 
 
 def test_the_server_installs_the_binding_when_the_sdk_has_middleware():
-    from akko_mcp_trino.server import bind_mcp_client, build_server
+    from akko_mcp_trino.server import build_server
     from tests.tool_doubles import FakeMCP, core_config
 
     class _WithMiddleware(FakeMCP):
@@ -827,7 +827,7 @@ def test_the_server_installs_the_binding_when_the_sdk_has_middleware():
             self.middleware = []
 
     mcp, _ = build_server(core_config(), mcp_factory=lambda name, **_: _WithMiddleware())
-    assert mcp.middleware == [bind_mcp_client]
+    assert len(mcp.middleware) == 1 and mcp.middleware[0].__qualname__.startswith("request_binding")
 
 
 # ---- readiness

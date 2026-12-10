@@ -19,7 +19,7 @@ secret() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
 export MCP_CLIENT_SECRET="$(secret)" INTEGRATION_PASSWORD="$(secret)"
 export TRINO_SHARED_SECRET="$(secret)" KEYCLOAK_ADMIN_PASSWORD="$(secret)"
 compose() { docker compose -f compose.yaml -f trace/compose.yaml "$@"; }
-SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token"
+SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge"
 failed=0
 cleanup() {
   if [ "${KEEP:-0}" = "1" ]; then echo "KEEP=1: project $COMPOSE_PROJECT_NAME left running"; return; fi
@@ -58,8 +58,8 @@ compose --profile check run --rm --no-deps --entrypoint python trace-check \
   /integration/trace/verify.py | tee "$TRACE_OUT/verify.out"
 [ "${PIPESTATUS[0]}" -eq 0 ] || failed=1
 echo "== 4. Nothing secret in any output"
-for needle in eyJ "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" TRACE-CANARY-SQL-7d1f ALGERIA; do
-  case "$needle" in eyJ|TRACE-*|ALGERIA) shown="$needle" ;; *) shown="a secret of the run" ;; esac
+for needle in eyJ "$INTEGRATION_PASSWORD" "$MCP_CLIENT_SECRET" TRACE-CANARY-SQL-7d1f ALGERIA state-canary-3e9a baggage-canary-77d0; do
+  case "$needle" in eyJ|TRACE-*|ALGERIA|*-canary-*) shown="$needle" ;; *) shown="a secret of the run" ;; esac
   hits=$(grep -l -- "$needle" "$TRACE_OUT"/mcp-*.log "$TRACE_OUT"/verify.out 2>/dev/null | wc -l | tr -d ' ')
   if [ "$hits" = "0" ]; then echo "  OK    $shown: in no server log"; else
     echo "  FAIL  $shown: in $hits outputs"; failed=1; fi

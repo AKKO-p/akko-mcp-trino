@@ -35,6 +35,17 @@ services:
       MCP_STATELESS_HTTP: "false"
       MCP_RESOURCE_URL: http://mcp-stateful:3000/mcp
 
+  # The jwt server behind a gateway: the compose network's peers are trusted proxies, so the
+  # traceparent header they set is read (trace_origin edge). mcp-jwt trusts none.
+  mcp-edge:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      MCP_RESOURCE_URL: http://mcp-edge:3000/mcp
+
   # service mode behind a token check: Trino sees the service account, the line the caller.
   mcp-service-token:
     extends: {file: compose.yaml, service: mcp-service}

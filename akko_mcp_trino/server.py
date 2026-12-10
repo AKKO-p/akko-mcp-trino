@@ -19,15 +19,21 @@ tool registrars, which run before the plugins'.
 from __future__ import annotations
 
 import inspect
-from typing import Any, Callable, Iterable, Sequence, Tuple
+from typing import Any, Callable, Iterable, Mapping, Sequence, Tuple
 
 from . import __version__
 from .audit import (
+    TRACE_FROM_CLIENT,
+    TRACE_FROM_EDGE,
+    edge_trace,
     mcp_client_label,
+    parse_traceparent,
     reset_current_mcp_client,
     reset_current_rpc,
+    reset_current_trace,
     set_current_mcp_client,
     set_current_rpc,
+    set_current_trace,
 )
 from .config import BUILTIN_TOOLS, Config, names_of
 from .context import ContextChain, ContextLoop, ContextProvider, ContextSettings, ContextSetup
@@ -132,23 +138,54 @@ class _AuditedServer:
         return getattr(self._mcp, attr)
 
 
-async def bind_mcp_client(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
-    """The SDK middleware that binds, while a message is handled, the MCP client as it
-    declared itself (``clientInfo``: at initialization, or in the request's ``_meta`` from the
-    2026-07-28 revision): its name and version, bounded, for the audit line; and the
-    protocol revision of the message and its JSON-RPC id. Declared, never verified: any
-    client may write any name and any id."""
-    params = getattr(getattr(ctx, "session", None), "client_params", None)
-    info = getattr(params, "client_info", None)
-    token = set_current_mcp_client(
-        mcp_client_label(getattr(info, "name", None), getattr(info, "version", None))
-    )
-    rpc = set_current_rpc(getattr(ctx, "protocol_version", None), getattr(ctx, "request_id", None))
-    try:
-        return await call_next(ctx)
-    finally:
-        reset_current_rpc(rpc)
-        reset_current_mcp_client(token)
+def request_binding(metrics: Any = None) -> Callable[[Any, Callable[[Any], Any]], Any]:
+    """The SDK middleware that binds, while a message is handled, what the audit line says of
+    the request (see ``bind_mcp_client``); ``metrics``, when given, count the trace contexts
+    ignored as invalid."""
+
+    async def bind(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        params = getattr(getattr(ctx, "session", None), "client_params", None)
+        info = getattr(params, "client_info", None)
+        token = set_current_mcp_client(
+            mcp_client_label(getattr(info, "name", None), getattr(info, "version", None))
+        )
+        rpc = set_current_rpc(
+            getattr(ctx, "protocol_version", None), getattr(ctx, "request_id", None)
+        )
+        trace = set_current_trace(*_trace_of(getattr(ctx, "meta", None), metrics))
+        try:
+            return await call_next(ctx)
+        finally:
+            reset_current_trace(trace)
+            reset_current_rpc(rpc)
+            reset_current_mcp_client(token)
+
+    return bind
+
+
+def _trace_of(meta: Any, metrics: Any) -> tuple[str, str, str]:
+    """The trace context of a message: the ``traceparent`` of its ``_meta`` (``client``),
+    else the header a trusted proxy set (``edge``), else none. An invalid ``traceparent`` in
+    ``_meta`` is ignored and counted. ``tracestate`` and ``baggage`` are never read."""
+    value = meta.get("traceparent") if isinstance(meta, Mapping) else None
+    if value is not None:
+        ids = parse_traceparent(value)
+        if ids is not None:
+            return (*ids, TRACE_FROM_CLIENT)
+        if metrics is not None:
+            metrics.trace_context_invalid.inc()
+    edge = edge_trace()
+    if edge[0]:
+        return (*edge, TRACE_FROM_EDGE)
+    return ("", "", "")
+
+
+# The binding without metrics: the MCP client as it declared itself (``clientInfo``: at
+# initialization, or in the request's ``_meta`` from the 2026-07-28 revision), its name and
+# version, bounded, for the audit line; the protocol revision of the message and its JSON-RPC
+# id; and the trace context the request carried. Declared, never verified: any client may
+# write any name, any id and any trace.
+bind_mcp_client = request_binding()
 
 
 def _takes_tools(registrar: Any) -> bool:
@@ -239,7 +276,7 @@ def build_server(
             audit = ext.wrap_audit(audit)
     middleware = getattr(mcp, "middleware", None)
     if isinstance(middleware, list):
-        middleware.append(bind_mcp_client)
+        middleware.append(request_binding(metrics))
     # The loop is only built here: its thread starts once every tool is registered.
     loop = ContextLoop()
     context = None

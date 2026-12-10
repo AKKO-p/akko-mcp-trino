@@ -57,6 +57,7 @@ from .audit import (
     current_mcp_session,
     current_request_id,
     current_rpc,
+    current_trace,
     error_code,
     note,
     reset_call,
@@ -233,6 +234,7 @@ class _Call:
         """The audit line of the call: refused by the gate, or run."""
         principal = current_principal()
         protocol_version, rpc_id = current_rpc()
+        trace_id, parent_span_id, trace_origin = current_trace()
         if self.refused:
             return RefusalEvent(
                 request_id=current_request_id() or "",
@@ -262,6 +264,9 @@ class _Call:
             protocol_version=protocol_version,
             rpc_id=rpc_id,
             mcp_session=current_mcp_session(),
+            trace_id=trace_id,
+            parent_span_id=parent_span_id,
+            trace_origin=trace_origin,
             **AuditEvent.of_call(self.call, principal),
         )
 

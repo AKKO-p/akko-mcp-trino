@@ -574,20 +574,22 @@ def test_the_real_transport_audits_each_refusal_and_the_call_says_who_and_which_
 # ---- the audit line of 0.10.0 over the real SDK: revision, JSON-RPC id, session digest
 
 
-def _audited_server(transport: str, stateless: bool):
+def _audited_server(transport: str, stateless: bool, trusted_proxies: str = "", metrics=None):
     """A served server whose audit is kept in memory; returns its url, audit and server."""
     import akko_mcp_trino.trino_client as tc
     from akko_mcp_trino.audit import InMemoryAudit
 
     port = _free_port()
     cfg = _config(transport, port)
-    cfg = Config(**{**cfg.__dict__, "stateless_http": stateless})
+    cfg = Config(
+        **{**cfg.__dict__, "stateless_http": stateless, "trusted_proxies": trusted_proxies}
+    )
     audit = InMemoryAudit()
-    mcp, _ = build_server(cfg, audit=audit)
+    mcp, _ = build_server(cfg, audit=audit, metrics=metrics)
     provider = auth.JwksJwtAuth(
         cfg.jwks_url, cfg.oidc_issuer, cfg.oidc_audience, jwks_client=_FakeJwks()
     )
-    app = build_asgi_app(cfg, mcp, auth_provider=provider, audit=audit)
+    app = build_asgi_app(cfg, mcp, auth_provider=provider, audit=audit, metrics=metrics)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     for _ in range(100):
@@ -657,3 +659,128 @@ def test_a_call_line_names_the_revision_the_json_rpc_id_and_a_digest_of_the_sess
     else:
         assert line["mcp_session"] == session_digest(session_id)
         assert session_id not in json.dumps(line)
+
+
+# ---- the trace context (since 0.10.0)
+
+_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+_PARENT = "00f067aa0ba902b7"
+_TRACEPARENT = f"00-{_TRACE}-{_PARENT}-01"
+_GATEWAY_TRACE = "0af7651916cd43dd8448eb211c80319c"
+_GATEWAY_TRACEPARENT = f"00-{_GATEWAY_TRACE}-b7ad6b7169203331-01"
+
+
+def _traced_call(monkeypatch, transport, *, modern=False, meta=None, header=None, proxies=""):
+    """One execute_query by a real MCP client, with ``meta`` in the call's ``_meta`` and
+    ``header`` as the HTTP traceparent; the call's line and the server's metrics."""
+    import akko_mcp_trino.trino_client as tc
+    from akko_mcp_trino.metrics import Metrics
+
+    monkeypatch.setattr(tc.trino.dbapi, "connect", _fake_connect)
+    metrics = Metrics()
+    url, audit, server = _audited_server(transport, True, proxies, metrics)
+    headers = {"Authorization": f"Bearer {_token('alice')}"}
+    if header is not None:
+        headers["traceparent"] = header
+
+    def opened():
+        if transport == "sse":
+            return sse_client(url, headers=headers)
+        return streamable_http_client(url, http_client=create_mcp_http_client(headers=headers))
+
+    async def go():
+        async with opened() as streams:
+            async with ClientSession(streams[0], streams[1]) as s:
+                await (s.discover() if modern else s.initialize())
+                await s.call_tool("execute_query", {"sql": "SELECT 1"}, meta=meta)
+
+    try:
+        anyio.run(go)
+    finally:
+        server.should_exit = True
+    [line] = [e.as_dict() for e in audit.events]
+    invalid = metrics.registry.get_sample_value("mcp_trino_trace_context_invalid_total")
+    return line, invalid
+
+
+@pytest.mark.parametrize(
+    "transport, modern",
+    [("streamable-http", False), ("streamable-http", True), ("sse", False)],
+)
+def test_the_clients_traceparent_in_meta_reaches_the_line_never_its_state_or_baggage(
+    monkeypatch, transport, modern
+):
+    meta = {
+        "traceparent": _TRACEPARENT,
+        "tracestate": "vendor=state-canary-5c1",
+        "baggage": "user.email=baggage-canary@example.org",
+    }
+    line, invalid = _traced_call(monkeypatch, transport, modern=modern, meta=meta)
+    assert (line["trace_id"], line["parent_span_id"], line["trace_origin"]) == (
+        _TRACE,
+        _PARENT,
+        "client",
+    )
+    assert "canary" not in json.dumps(line) and invalid == 0
+
+
+def test_without_a_trace_context_the_line_makes_none_up(monkeypatch):
+    line, invalid = _traced_call(monkeypatch, "streamable-http")
+    assert (line["trace_id"], line["parent_span_id"], line["trace_origin"]) == ("", "", "")
+    assert invalid == 0
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",  # another version
+        "00-4BF92F3577B34DA6A3CE929D0E0E4736-00F067AA0BA902B7-01",  # upper case
+        "00-00000000000000000000000000000000-00f067aa0ba902b7-01",  # a trace id of zeros
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",  # a parent id of zeros
+        "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01-extra",
+        "not a traceparent",
+    ],
+)
+def test_an_invalid_traceparent_in_meta_is_ignored_and_counted(monkeypatch, value):
+    line, invalid = _traced_call(monkeypatch, "streamable-http", meta={"traceparent": value})
+    assert (line["trace_id"], line["trace_origin"]) == ("", "") and invalid == 1
+
+
+def test_the_gateways_header_is_read_from_a_trusted_proxy_only(monkeypatch):
+    trusted, _ = _traced_call(
+        monkeypatch, "streamable-http", header=_GATEWAY_TRACEPARENT, proxies="127.0.0.1/32"
+    )
+    assert (trusted["trace_id"], trusted["trace_origin"]) == (_GATEWAY_TRACE, "edge")
+    untrusted, invalid = _traced_call(monkeypatch, "streamable-http", header=_GATEWAY_TRACEPARENT)
+    assert (untrusted["trace_id"], untrusted["trace_origin"]) == ("", "") and invalid == 0
+    other, _ = _traced_call(
+        monkeypatch, "streamable-http", header=_GATEWAY_TRACEPARENT, proxies="10.0.0.0/8"
+    )
+    assert other["trace_origin"] == ""
+
+
+def test_the_clients_meta_comes_before_the_gateways_header(monkeypatch):
+    line, _ = _traced_call(
+        monkeypatch,
+        "streamable-http",
+        meta={"traceparent": _TRACEPARENT},
+        header=_GATEWAY_TRACEPARENT,
+        proxies="127.0.0.1/32",
+    )
+    assert (line["trace_id"], line["trace_origin"]) == (_TRACE, "client")
+
+
+def test_an_invalid_meta_falls_back_on_the_gateway_and_an_invalid_header_is_counted(monkeypatch):
+    line, invalid = _traced_call(
+        monkeypatch,
+        "streamable-http",
+        meta={"traceparent": "garbage"},
+        header=_GATEWAY_TRACEPARENT,
+        proxies="127.0.0.1/32",
+    )
+    assert (line["trace_id"], line["trace_origin"], invalid) == (_GATEWAY_TRACE, "edge", 1)
+    line, invalid = _traced_call(
+        monkeypatch, "streamable-http", header="00-garbage", proxies="127.0.0.1/32"
+    )
+    # Every HTTP request of the session carried the header: each one counts.
+    assert line["trace_origin"] == "" and invalid >= 1

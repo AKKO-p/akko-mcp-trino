@@ -17,7 +17,13 @@ import jsonschema
 OUT = "/out"
 SCHEMA = json.load(open("/docs/audit-schema-v2.json"))
 sys.path.insert(0, os.path.dirname(__file__))
-from check import CANARY_SQL  # noqa: E402
+from check import (  # noqa: E402
+    CANARY_SQL,
+    CLIENT_SPAN,
+    CLIENT_TRACE,
+    GATEWAY_SPAN,
+    GATEWAY_TRACE,
+)
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -155,6 +161,45 @@ def verify_line_v2(lines: dict[str, list[dict]], sent: dict) -> None:
     )
 
 
+def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
+    """The trace context: the trace a call's line links to, and where it came from."""
+    client = (CLIENT_TRACE, CLIENT_SPAN, "client")
+    gateway = (GATEWAY_TRACE, GATEWAY_SPAN, "edge")
+    none = ("", "", "")
+    expected = {
+        "trace-context-meta": ("jwt", client, "the client's _meta"),
+        "trace-context-header-untrusted": (
+            "jwt",
+            none,
+            "a header from a peer not trusted: ignored",
+        ),
+        "trace-context-edge": ("edge", gateway, "the header of a trusted proxy"),
+        "trace-context-meta-over-edge": ("edge", client, "_meta before the gateway's header"),
+        "trace-context-invalid": ("jwt", none, "an invalid traceparent: ignored"),
+        "trace-context-none": ("jwt", none, "no context: none made up"),
+    }
+    for rid, (server, ids, what) in expected.items():
+        calls = [line for line in lines.get(server, []) if line.get("request_id") == rid]
+        check(
+            f"{rid}: {what}, trace_origin {ids[2] or '(empty)'}",
+            len(calls) == 1
+            and (calls[0]["trace_id"], calls[0]["parent_span_id"], calls[0]["trace_origin"]) == ids
+            and calls[0]["ok"] is True,
+            calls,
+        )
+    meta = sent["trace-context-meta"]["meta_sent"]
+    check(
+        "the client's injector sent traceparent, tracestate and baggage",
+        {"traceparent", "tracestate", "baggage"} <= set(meta),
+        meta,
+    )
+    check(
+        "the invalid traceparent counted once in mcp_trino_trace_context_invalid_total",
+        sent["trace-context-invalid"]["invalid_counted"] == 1,
+        sent["trace-context-invalid"],
+    )
+
+
 def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
     """Every server's log opens with server_start (seq 0) and ends with server_stop, which
     counts what came between; a limit changed changes config_sha256, a secret never shows."""
@@ -210,6 +255,8 @@ def main() -> int:
     steps = os.environ.get("TRACE_STEPS", "all")
     if steps == "all" or "line-v2" in steps:
         verify_line_v2(lines, sent)
+    if steps == "all" or "trace-context" in steps:
+        verify_trace_context(lines, sent)
     if steps == "all" or "lifecycle" in steps:
         verify_lifecycle(lines)
     if "perf" in steps:

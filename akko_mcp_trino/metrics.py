@@ -109,6 +109,12 @@ class Metrics:
             "still ending after their answer included",
             registry=self.registry,
         )
+        self.trace_context_invalid = Counter(
+            "mcp_trino_trace_context_invalid_total",
+            "W3C traceparent values ignored because they are not valid (in a request's _meta, "
+            "or in the header of a trusted proxy)",
+            registry=self.registry,
+        )
         self.ready_checks = Counter(
             "mcp_trino_ready_checks_total",
             "Readiness probes (/ready), by result: ready, or the code of the reason",

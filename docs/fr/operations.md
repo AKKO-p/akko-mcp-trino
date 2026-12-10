@@ -131,9 +131,9 @@ collecteur dit encore quand elle a été écrite. Une version mineure ultérieur
 ### Un appel de tool
 
 Chaque appel de tool, ceux des plugins compris, écrit une ligne. En voici une, en `json`,
-en mode `jwt`, venue d'un client de la révision 2025-11-25 avec une session
-(`MCP_STATELESS_HTTP=false`), mise sur plusieurs lignes pour la lecture (le serveur l'écrit sur une
-seule). Les champs jusqu'à `query_ids` sont ceux de 0.9.0, dans le même ordre ; les autres sont
+en mode `jwt`, venue d'un client de la révision 2025-11-25 sans session (le défaut), dont le SDK
+a mis le `traceparent` de son span dans le `_meta` de l'appel, mise sur plusieurs lignes pour la
+lecture (le serveur l'écrit sur une seule). Les champs jusqu'à `query_ids` sont ceux de 0.9.0, dans le même ordre ; les autres sont
 arrivés avec 0.10.0 (version 2 de la ligne) :
 
 ```json
@@ -146,17 +146,20 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
   "tool": "execute_query",
   "subject": "alice",
   "client_id": "reporting-agent",
-  "mcp_client": "mcp/0.1.0",
+  "mcp_client": "",
   "client_ip": "198.51.100.7",
   "identity_mode": "jwt",
   "trino_user": "alice",
   "ok": true,
   "error": "",
-  "duration_ms": 345,
+  "duration_ms": 136,
   "query_ids": ["20261128_161517_00302_qyb4k"],
   "protocol_version": "2025-11-25",
   "rpc_id": "2",
-  "mcp_session": "9c4f1a2e7b3d5068",
+  "mcp_session": "",
+  "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+  "parent_span_id": "00f067aa0ba902b7",
+  "trace_origin": "client",
   "token_id": "jti-0001",
   "sql_sha256": "f0359bcef53a8cf104088dca1e2a2ff02ef3c9a2cbd35210117e0e02dce5b93c",
   "tables": ["tpch.tiny.nation"],
@@ -165,7 +168,7 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
   "metadata_served": [],
   "audit_version": 2,
   "instance": "3c9e1f7a2b64",
-  "seq": 1,
+  "seq": 6,
   "transport": "streamable-http"
 }
 ```
@@ -177,7 +180,7 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
 | `tool` | le tool appelé |
 | `subject` | l'appelant vérifié, d'après `MCP_JWT_USER_CLAIM` ; vide quand aucun token n'a été vérifié (`MCP_AUTH_ENABLED=false`, stdio sans `MCP_USER_TOKEN`) |
 | `client_id` | l'application à qui le token a été délivré, le premier claim de `MCP_JWT_CLIENT_CLAIMS` que porte le token (`azp`, puis `client_id`) ; vérifié avec le token, vide sans token |
-| `mcp_client` | `nom/version` du client MCP tel qu'il s'est déclaré à l'initialisation (`clientInfo`), coupés à 64 et 32 caractères, en ASCII imprimable seulement. Déclaré, jamais vérifié : n'importe quel client peut écrire n'importe quel nom. Pour savoir quelle application détient le token, lisez `client_id` |
+| `mcp_client` | `nom/version` du client MCP tel qu'il s'est déclaré à l'initialisation (`clientInfo`), coupés à 64 et 32 caractères, en ASCII imprimable seulement. Déclaré, jamais vérifié : n'importe quel client peut écrire n'importe quel nom. Pour savoir quelle application détient le token, lisez `client_id`. Vide pour un client de la révision 2025-11-25 servi sans session (`MCP_STATELESS_HTTP=true`, le défaut) : il se déclare dans l'initialisation, une requête à part, et aucune requête suivante ne le porte ; un client de la révision 2026-07-28 se déclare dans chaque requête |
 | `client_ip` | l'adresse du client : celle du pair, ou derrière `MCP_TRUSTED_PROXIES`, celle que donne leur `X-Forwarded-For` (voir [L'adresse du client](#ladresse-du-client)) ; vide en stdio |
 | `identity_mode` | `TRINO_IDENTITY_MODE` : comment le serveur joint Trino |
 | `trino_user` | l'utilisateur que Trino a vu pour les requêtes de l'appel : `TRINO_USER` en `service`, l'appelant en `jwt` et `impersonation`, l'utilisateur que Trino a nommé en `oauth2` ; vide quand l'appel n'a lancé aucune requête |
@@ -187,6 +190,7 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
 | `protocol_version` | la révision MCP de la requête, telle que le client l'a déclarée (`2025-11-25`, `2026-07-28`), 16 caractères au plus |
 | `rpc_id` | l'identifiant JSON-RPC de la requête `tools/call`, tel que le client l'a envoyé, en ASCII imprimable, 64 caractères au plus : la clé de l'appel dans le journal du client, s'il en tient un. Déclaré, jamais vérifié |
 | `mcp_session` | les 16 premiers chiffres hexadécimaux du SHA-256 de l'identifiant de session MCP (`Mcp-Session-Id`, ou le `session_id` d'un message SSE), jamais l'identifiant lui-même, qui rattache une requête à une session ; vide en stdio et en streamable HTTP sans session (`MCP_STATELESS_HTTP=true`, la révision 2026-07-28) |
+| `trace_id`, `parent_span_id`, `trace_origin` | la trace W3C à laquelle appartient l'appel, quand la requête portait un contexte valide : l'identifiant de trace (32 chiffres hexadécimaux), celui du span de l'appelant (16), et leur origine : `client` (le `traceparent` du `_meta` de la requête, tel que MCP le définit), `edge` (l'en-tête `traceparent` posé par un proxy de confiance, lu seulement quand le pair est dans `MCP_TRUSTED_PROXIES`), ou vide. Déclarés, jamais vérifiés, comme `mcp_client` : un client peut reprendre l'identifiant d'une autre trace, ce qui brouille une recherche et n'ouvre aucun accès. Sans contexte valide, les trois sont vides : le serveur n'en invente aucun, `request_id` reste la clé. `tracestate` et `baggage` ne sont jamais lus ni écrits. Un `traceparent` invalide (une autre version que `00`, des majuscules, un identifiant nul) est ignoré et compté dans `mcp_trino_trace_context_invalid_total` |
 | `token_id` | le `jti` du token, jamais le token ; vide sans token vérifié |
 | `sql_sha256` | le SHA-256 de l'instruction envoyée à Trino pour l'appelant. Un tool qui en envoie plusieurs garde la dernière qu'il a notée, celle qui a répondu à l'agent (l'agrégat de `profile_table`, l'échantillon de `describe_table`). Trino garde le texte, et un moteur de policies qui l'enregistre aussi : la même empreinte les joint |
 | `tables` | les tables nommées dans l'instruction, telle que le serveur l'a analysée, sans résolution des vues : une vue est nommée, pas les tables qu'elle lit. Pour les tables que Trino a vraiment lues, colonnes comprises, lisez l'event listener de Trino (`inputs_json`). `tables_cut`, juste après la liste, quand elle a été coupée |
@@ -424,8 +428,10 @@ Ces endpoints n'existent que sur les transports HTTP, sur le port de santé.
   analyse coupée par le délai) ou `worker_failed` ; jamais une instruction ni un nom. Il expose
   aussi `mcp_trino_request_refusals_total`, les requêtes refusées avant qu'un tool ne tourne, par
   la `reason` de leur [ligne d'audit](#une-requête-refusée) (`busy` et `rate_limited` compris),
-  `mcp_trino_tool_calls_in_flight`, les appels de tools en cours dans le processus, et
-  `mcp_trino_ready_checks_total`, les sondes de disponibilité, par `result` (`ready` ou le code
+  `mcp_trino_tool_calls_in_flight`, les appels de tools en cours dans le processus,
+  `mcp_trino_trace_context_invalid_total`, les valeurs de `traceparent` ignorées car invalides
+  (dans le `_meta` d'une requête, ou dans l'en-tête d'un proxy de confiance, comptées une fois
+  par requête HTTP qui le porte), et `mcp_trino_ready_checks_total`, les sondes de disponibilité, par `result` (`ready` ou le code
   de la raison). Avec des fournisseurs de contexte chargés, il expose aussi,
   par fournisseur, `mcp_trino_context_calls_total`, `mcp_trino_context_errors_total` (par statut),
   `mcp_trino_context_call_duration_seconds`, `mcp_trino_context_cache_lookups_total` (trouvé ou

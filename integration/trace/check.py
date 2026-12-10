@@ -34,8 +34,16 @@ SERVERS = {
     "impersonation": "http://mcp-impersonation:3000/mcp",
     "service-token": "http://mcp-service-token:3000/mcp",
     "service": "http://mcp-service:3000/mcp",
+    "edge": "http://mcp-edge:3000/mcp",
 }
 SENT: dict[str, dict] = {}
+# The trace context the client says a call belongs to, and what must never reach a line with it.
+CLIENT_TRACE = "4bf92f3577b34da6a3ce929d0e0e4736"
+CLIENT_SPAN = "00f067aa0ba902b7"
+GATEWAY_TRACE = "0af7651916cd43dd8448eb211c80319c"
+GATEWAY_SPAN = "b7ad6b7169203331"
+STATE_CANARY = "state-canary-3e9a"
+BAGGAGE_CANARY = "baggage-canary-77d0"
 
 
 def token(user: str, client: str = "mcp-host") -> str:
@@ -131,6 +139,76 @@ def refused(url: str, request_id: str) -> int:
     return r.status_code
 
 
+def client_meta() -> dict:
+    """The _meta the official client writes with its own injector (the SDK's
+    ``inject_trace_context``, over the OpenTelemetry API alone): the traceparent of the span
+    the client is in, its tracestate, and the baggage it carries."""
+    from mcp.shared._otel import inject_trace_context
+    from opentelemetry import baggage, context, trace
+    from opentelemetry.trace import NonRecordingSpan, SpanContext, TraceFlags, TraceState
+
+    span = NonRecordingSpan(
+        SpanContext(
+            int(CLIENT_TRACE, 16),
+            int(CLIENT_SPAN, 16),
+            is_remote=False,
+            trace_flags=TraceFlags(TraceFlags.SAMPLED),
+            trace_state=TraceState([("vendor", STATE_CANARY)]),
+        )
+    )
+    ctx = baggage.set_baggage("user.email", BAGGAGE_CANARY, trace.set_span_in_context(span))
+    token = context.attach(ctx)
+    try:
+        meta: dict = {}
+        inject_trace_context(meta)
+    finally:
+        context.detach(token)
+    return meta
+
+
+async def traced_call(url: str, request_id: str, bearer: str, meta, headers: dict) -> dict:
+    """One execute_query with ``meta`` in its _meta and ``headers`` on every HTTP request."""
+    http = create_mcp_http_client(
+        headers={"X-Request-Id": request_id, "Authorization": f"Bearer {bearer}", **headers}
+    )
+    async with streamable_http_client(url, http_client=http) as (read, write, *_):
+        async with ClientSession(read, write) as s:
+            await s.initialize()
+            reply = await s.call_tool("execute_query", {"sql": CANARY_SQL}, meta=meta)
+            return {"meta_sent": meta, "headers_sent": headers, "reply_ok": not reply.is_error}
+
+
+def invalid_count(server: str) -> float:
+    """The server's mcp_trino_trace_context_invalid_total, read on its health port."""
+    text = httpx.get(f"http://{server}:3001/metrics", timeout=20).text
+    for line in text.splitlines():
+        if line.startswith("mcp_trino_trace_context_invalid_total "):
+            return float(line.split()[1])
+    return -1.0
+
+
+def step_trace_context() -> None:
+    """The trace context: the client's traceparent in _meta, a gateway's header from a trusted
+    proxy only, an invalid value ignored and counted."""
+    alice = token("alice")
+    gateway = {"traceparent": f"00-{GATEWAY_TRACE}-{GATEWAY_SPAN}-01"}
+    before = invalid_count("mcp-jwt")
+    runs = [
+        ("trace-context-meta", "jwt", client_meta(), {}),
+        ("trace-context-header-untrusted", "jwt", None, gateway),
+        ("trace-context-edge", "edge", None, gateway),
+        ("trace-context-meta-over-edge", "edge", client_meta(), gateway),
+        ("trace-context-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),
+        ("trace-context-none", "jwt", None, {}),
+    ]
+    for rid, server, meta, headers in runs:
+        SENT[rid] = {
+            "server": server,
+            **anyio.run(traced_call, SERVERS[server], rid, alice, meta, headers),
+        }
+    SENT["trace-context-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
+
+
 def step_line_v2() -> None:
     """The call line: the four identity setups, stdio and HTTP, the two revisions, a refusal."""
     alice = token("alice")
@@ -186,7 +264,7 @@ def step_perf() -> None:
         json.dump(result, out)
 
 
-STEPS = {"line-v2": step_line_v2, "perf": step_perf}
+STEPS = {"line-v2": step_line_v2, "trace-context": step_trace_context, "perf": step_perf}
 
 
 def main() -> int:
