@@ -45,6 +45,9 @@ def names_of(value: str) -> list[str]:
 # The formats of the server's log lines (MCP_LOG_FORMAT): Python's ``LEVEL:logger:message``,
 # or one JSON object a line.
 LOG_FORMATS = ("text", "json")
+# The levels of the server's technical log (MCP_LOG_LEVEL) and of the MCP SDK's loggers
+# (MCP_SDK_LOG_LEVEL); the audit is written whatever the level.
+LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR")
 # What each query tells Trino of the call it runs for (since 0.10.0): the trace token, the
 # client info, the client tags, a comment before the statement.
 TRACE_TOKEN_VALUES = ("request_id", "off")
@@ -431,6 +434,11 @@ class Config:
     # `json`, one JSON object a line with `ts`, `level` and `logger`, the audit's fields
     # at the top level. An audit line says when it was written (`ts`) in both.
     log_format: str = "text"
+    # The level of the technical log lines (`MCP_LOG_LEVEL`), and of the MCP SDK's own loggers
+    # (`MCP_SDK_LOG_LEVEL`), which at INFO and below write session ids, and at DEBUG the
+    # requests themselves. The audit does not depend on either.
+    log_level: str = "INFO"
+    sdk_log_level: str = "WARNING"
     # The proxies whose X-Forwarded-For the server reads for the client's address in the
     # audit (comma-separated CIDR or addresses); none by default: the peer's address.
     trusted_proxies: str = ""
@@ -677,6 +685,12 @@ class Config:
             found.append(
                 f"MCP_LOG_FORMAT={self.log_format!r}: expected one of {', '.join(LOG_FORMATS)}"
             )
+        for setting, level in (
+            ("MCP_LOG_LEVEL", self.log_level),
+            ("MCP_SDK_LOG_LEVEL", self.sdk_log_level),
+        ):
+            if level not in LOG_LEVELS:
+                found.append(f"{setting}={level!r}: expected one of {', '.join(LOG_LEVELS)}")
         try:
             proxy_networks(self.trusted_proxies)
         except ValueError as exc:
@@ -1149,6 +1163,8 @@ class Config:
                 os.environ.get("MCP_AUDIT_MAX_NAMES", str(DEFAULT_AUDIT_MAX_NAMES))
             ),
             log_format=os.environ.get("MCP_LOG_FORMAT", "text").strip().lower(),
+            log_level=os.environ.get("MCP_LOG_LEVEL", "INFO").strip().upper(),
+            sdk_log_level=os.environ.get("MCP_SDK_LOG_LEVEL", "WARNING").strip().upper(),
             trusted_proxies=os.environ.get("MCP_TRUSTED_PROXIES", ""),
             describe_schema_tables=int(
                 os.environ.get("MCP_DESCRIBE_SCHEMA_TABLES", str(DEFAULT_DESCRIBE_SCHEMA_TABLES))

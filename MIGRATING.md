@@ -32,6 +32,12 @@ names, types, values and order; the line is longer, and some fields are new:
   history then holds it.
 - **`trino-tags`.** Still accepted in `MCP_EXTENSIONS`; it adds nothing. Remove it when
   convenient.
+- **The MCP SDK's log lines.** Its loggers (`mcp.*`) now stay at `WARNING` by default, where
+  `mcp.server.streamable_http` alone was raised before: its `INFO` lines, which wrote session
+  ids, are gone. `MCP_SDK_LOG_LEVEL=INFO` brings them back for a diagnosis.
+- **A handler of your own on the root logger**, in a product that embeds the server and calls
+  `configure_logging`, no longer receives the audit lines: `mcp.audit` has its own handler and
+  does not propagate. Add yours to `mcp.audit`.
 - **Your own image.** Built from the repository's Dockerfiles, it says its commit only if the
   build passes it: `--build-arg BUILD_COMMIT=$(git rev-parse HEAD)`. Without it, `build` is
   empty.

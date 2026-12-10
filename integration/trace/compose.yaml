@@ -124,6 +124,28 @@ services:
       TRINO_CLIENT_INFO: "off"
       TRINO_CLIENT_TAGS: "off"
 
+  # Two servers for the log levels: the technical lines at ERROR only (the audit still
+  # written, every line), and at DEBUG (still no statement, token or value read).
+  mcp-log-error:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_RESOURCE_URL: http://mcp-log-error:3000/mcp
+      MCP_LOG_LEVEL: ERROR
+      # Short enough for a statement that scans a large table to time out in the scenario.
+      MCP_CALL_TIMEOUT_SECONDS: "3"
+
+  mcp-log-debug:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_RESOURCE_URL: http://mcp-log-debug:3000/mcp
+      MCP_LOG_LEVEL: DEBUG
+
   # The Ranger phase (profile ranger, run.sh step 5), once the servers above are stopped: Trino
   # 484 with its own Ranger plugin, and Trino 377 with the plugin of Apache Ranger 2.4, each
   # with the same ways in as the integration Trino, and a jwt server in front of each, with

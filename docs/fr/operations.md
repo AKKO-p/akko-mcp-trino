@@ -129,6 +129,22 @@ Chaque ligne d'audit porte son propre `ts` dans les deux formats : une ligne g
 collecteur dit encore quand elle a été écrite. Une version mineure ultérieure pourra faire de
 `json` le défaut en HTTP ; [MIGRATING.md](../../MIGRATING.md) le dira d'abord.
 
+### Niveaux de journal
+
+`MCP_LOG_LEVEL` (`INFO`) règle le niveau des lignes techniques : `DEBUG`, `INFO`, `WARNING` ou
+`ERROR`. L'audit n'en dépend pas : `mcp.audit` a son propre gestionnaire, au niveau `INFO`, et ne
+passe pas par le logger racine ; `WARNING` ou `ERROR` ne coupe donc jamais une ligne d'audit, et
+une ligne est écrite une fois quel que soit le niveau. Une ligne que le serveur échoue à écrire
+sur stderr est comptée dans `mcp_trino_audit_write_failures_total` ; avec `seq`, un stockage voit
+à la fois les lignes perdues en route et celles jamais écrites.
+
+Aucun niveau n'écrit d'instruction, de token ni de valeur lue : les lignes du serveur n'en
+portent jamais, et les bibliothèques qui écrivent les URL ou le corps des requêtes (`httpx`,
+`httpcore`, `httpx2`, `httpcore2`, `urllib3`, `trino`, `sse_starlette`) ne descendent jamais sous `WARNING`. Les loggers du SDK MCP
+suivent `MCP_SDK_LOG_LEVEL` (`WARNING`) : en `INFO`, ils écrivent chaque identifiant de session
+MCP, en `DEBUG` chaque requête, instructions comprises. Ne le montez que pour un diagnostic ;
+`--check` dit ce qu'il écrit alors.
+
 ### Un appel de tool
 
 Chaque appel de tool, ceux des plugins compris, écrit une ligne. En voici une, en `json`,
@@ -504,6 +520,18 @@ Ces endpoints n'existent que sur les transports HTTP, sur le port de santé.
   vérification des tokens, il expose `mcp_trino_jwks_fetches_total` (par `result`, `ok` ou
   `failed`) et `mcp_trino_jwks_up`, à 0 après une lecture du JWKS en échec
   ([Sécurité](security.md#authentification)).
+- `/metrics` compte aussi les appels de tool, d'après leurs lignes d'audit :
+  `mcp_trino_tool_calls_total` par `tool` et `outcome` (`ok`, `error`, `timeout` pour un appel
+  au-delà de son budget, `cancelled` par son client, `refused` par les limites du serveur),
+  `mcp_trino_tool_call_duration_seconds` par `tool` (seaux de 0,01 à 300 s, ceux que conseillent
+  les conventions OpenTelemetry pour MCP) et `mcp_trino_tool_call_rows` par `tool` (1, 10, 100,
+  1 000, 10 000). `tool` est un tool que le serveur a exposé au démarrage, ceux des plugins
+  compris, ou `other`. `mcp_trino_audit_lines_total` compte les lignes d'audit par `event`
+  (`tool_call`, `refused`, `server_start`, `server_stop`), `mcp_trino_audit_write_failures_total`
+  celles que le serveur n'a pas pu écrire, et `mcp_trino_build_info` vaut 1 avec la `version`,
+  l'`identity_mode` et le `transport` du processus. Aucun libellé ne nomme un appelant, une
+  application, une table ni une erreur de Trino : par appelant, lisez les lignes d'audit dans le
+  SIEM.
 
 ## Montée de version
 

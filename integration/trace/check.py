@@ -36,6 +36,8 @@ SERVERS = {
     "service": "http://mcp-service:3000/mcp",
     "edge": "http://mcp-edge:3000/mcp",
     "quiet": "http://mcp-quiet:3000/mcp",
+    "log-error": "http://mcp-log-error:3000/mcp",
+    "log-debug": "http://mcp-log-debug:3000/mcp",
     "ranger": "http://mcp-ranger:3000/mcp",
     "ranger24": "http://mcp-ranger24:3000/mcp",
 }
@@ -212,6 +214,53 @@ def step_trace_context() -> None:
     SENT["trace-context-invalid"]["invalid_counted"] = invalid_count("mcp-jwt") - before
 
 
+def metrics_text(server: str) -> str:
+    """The server's /metrics, read on its health port."""
+    return httpx.get(f"http://{server}:3001/metrics", timeout=20).text
+
+
+async def plain_call(url: str, request_id: str, bearer: str, sql: str) -> bool:
+    """One execute_query of ``sql``; whether it answered without an error."""
+    http = create_mcp_http_client(
+        headers={"X-Request-Id": request_id, "Authorization": f"Bearer {bearer}"}
+    )
+    async with streamable_http_client(url, http_client=http) as (read, write, *_):
+        async with ClientSession(read, write) as s:
+            await s.initialize()
+            return not (await s.call_tool("execute_query", {"sql": sql})).is_error
+
+
+# The scenario of the metrics: 50 calls on the server at ERROR, of which 40 answer, 5 Trino
+# refuses and 5 run past the call's time budget; 2 calls on the server at DEBUG.
+METRICS_SCENARIO = {"ok": 40, "refused": 5, "timeout": 5}
+SLOW_SQL = "SELECT count(*) FROM tpch.sf1000.lineitem"
+REFUSED_SQL = "SELECT * FROM tpch.sf1.region"
+
+
+def step_metrics_levels() -> None:
+    """Metrics and levels: the calls' metrics, and the audit at the levels ERROR and DEBUG.
+    The server at ERROR gets the scenario above; the one at DEBUG one call that answers and one
+    Trino refuses (tpch.sf1.region, closed to alice)."""
+    alice = token("alice")
+    plans = {
+        "log-error": [
+            *[("ok", CANARY_SQL)] * METRICS_SCENARIO["ok"],
+            *[("refused", REFUSED_SQL)] * METRICS_SCENARIO["refused"],
+            *[("timeout", SLOW_SQL)] * METRICS_SCENARIO["timeout"],
+        ],
+        "log-debug": [("ok", CANARY_SQL), ("refused", REFUSED_SQL)],
+    }
+    for server, plan in plans.items():
+        for n, (kind, sql) in enumerate(plan, 1):
+            rid = f"trace-metrics-{server}-{kind}-{n:02d}"
+            SENT[rid] = {
+                "server": server,
+                "kind": kind,
+                "reply_ok": anyio.run(plain_call, SERVERS[server], rid, alice, sql),
+            }
+        SENT[f"metrics-{server}"] = {"text": metrics_text(f"mcp-{server}")}
+
+
 def step_trino_receives() -> None:
     """What Trino keeps of each query, by default (jwt, and service mode behind a token, where
     the client info names the caller), with the client's trace, and with everything off."""
@@ -297,6 +346,7 @@ STEPS = {
     "line-v2": step_line_v2,
     "trace-context": step_trace_context,
     "trino-receives": step_trino_receives,
+    "metrics-levels": step_metrics_levels,
     "ranger": step_ranger,
     "perf": step_perf,
 }

@@ -196,7 +196,13 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         f"{MAX_LINE_BYTES} bytes; up to {config.audit_max_names} names a list, the rest "
         "counted; refusals audited; log lines "
         + ("JSON (MCP_LOG_FORMAT=json)" if config.log_format == "json" else config.log_format)
-        + "; client address from "
+        + f" at {config.log_level.lower()}, the MCP SDK's at {config.sdk_log_level.lower()}"
+        + (
+            " (it writes session ids, and at debug the requests, statements included)"
+            if config.sdk_log_level in ("DEBUG", "INFO")
+            else ""
+        )
+        + ", the audit's at every level; client address from "
         + _client_address_line(config),
         "tools exposed: "
         + (", ".join(config.exposed_tools()) or "none")
@@ -245,24 +251,33 @@ def check_config(config: Config, *, strict: bool = False) -> int:
     return 2 if problems else 0
 
 
+def _level(name: str, default: int) -> int:
+    """The logging level named ``name`` (one of `LOG_LEVELS`, checked at start), else
+    ``default``."""
+    level = logging.getLevelName(name)
+    return level if isinstance(level, int) else default
+
+
 def main() -> None:  # pragma: no cover - process glue, proven by running it
     """Read the configuration, assemble the server and serve on the configured transport."""
     args = parse_args()
     if args.check:
         sys.exit(check_config(Config.from_env(), strict=args.strict))
     config = Config.from_env()
-    configure_logging("json" if config.log_format == "json" else "text")
+    metrics = Metrics()
+    configure_logging(
+        "json" if config.log_format == "json" else "text",
+        _level(config.log_level, logging.INFO),
+        sdk_level=_level(config.sdk_log_level, logging.WARNING),
+        on_audit_failure=metrics.audit_write_failures.inc,
+    )
     log = logging.getLogger(__name__)
     if OTEL_DROPPED:
         log.warning(DROPPED_NOTICE)
 
-    logging.getLogger("httpx").setLevel(logging.WARNING)  # its INFO lines carry request URLs
-    # Without a session, the SDK writes "Terminating session: None" at INFO for every request.
-    logging.getLogger("mcp.server.streamable_http").setLevel(logging.WARNING)
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
-    metrics = Metrics()
-    audit = LoggingAudit(transport=config.transport)
+    audit = LoggingAudit(transport=config.transport, metrics=metrics)
 
     started: list[ContextSetup] = []
     closing: list[bool] = []
@@ -323,6 +338,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         audit.stop(STOP_SIGNAL if drain.signalled else STOP_ERROR)
         close_context()
 
+    metrics.known_tools(exposed)
+    metrics.built(__version__, config.trino_identity_mode, config.transport)
     audit.start(start_fields(config, exposed))
     ended: BaseException | None = None
     try:

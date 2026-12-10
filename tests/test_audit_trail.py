@@ -131,19 +131,26 @@ def test_the_text_format_is_the_one_of_earlier_versions():
 
 @pytest.mark.parametrize("fmt", ["text", "json"])
 def test_configure_logging_replaces_the_root_handlers(fmt):
+    names = ("", logs.AUDIT_LOGGER, logs.SDK_LOGGER, *logs.QUIET_LIBRARIES)
+    saved = {}
+    for name in names:
+        log = logging.getLogger(name)
+        saved[name] = (list(log.handlers), log.level, log.propagate)
     root = logging.getLogger()
-    saved, level = list(root.handlers), root.level
     try:
         logs.configure_logging(fmt, logging.WARNING)
         assert len(root.handlers) == 1 and root.level == logging.WARNING
         formatter = root.handlers[0].formatter
         assert isinstance(formatter, logs.JsonFormatter) == (fmt == "json")
     finally:
-        for handler in list(root.handlers):
-            root.removeHandler(handler)
-        for handler in saved:
-            root.addHandler(handler)
-        root.setLevel(level)
+        for name, (handlers, level, propagate) in saved.items():
+            log = logging.getLogger(name)
+            for handler in list(log.handlers):
+                log.removeHandler(handler)
+            for handler in handlers:
+                log.addHandler(handler)
+            log.setLevel(level)
+            log.propagate = propagate
 
 
 # ---- the lines themselves
@@ -995,7 +1002,10 @@ def test_check_says_how_the_audit_is_written(monkeypatch, capsys):
     monkeypatch.setattr(entry, "OTEL_DROPPED", True)
     entry.check_config(core_config(log_format="json", trusted_proxies="10.0.0.0/8, 192.0.2.1"))
     out = capsys.readouterr().out
-    assert "refusals audited; log lines JSON (MCP_LOG_FORMAT=json); client address from " in out
+    assert (
+        "refusals audited; log lines JSON (MCP_LOG_FORMAT=json) at info, the MCP SDK's at "
+        "warning, the audit's at every level; client address from " in out
+    )
     assert "X-Forwarded-For behind 10.0.0.0/8,192.0.2.1/32" in out
     assert "WARNING: OTEL_PYTHON_TRACER_PROVIDER names no installed tracer provider" in out
     entry.check_config(core_config(trusted_proxies="ten"))
@@ -1003,7 +1013,7 @@ def test_check_says_how_the_audit_is_written(monkeypatch, capsys):
     monkeypatch.setattr(entry, "OTEL_DROPPED", False)
     entry.check_config(core_config())
     out = capsys.readouterr().out
-    assert "log lines text; client address from the peer (no trusted proxy)" in out
+    assert "the audit's at every level; client address from the peer (no trusted proxy)" in out
     assert "OTEL_PYTHON" not in out
 
 

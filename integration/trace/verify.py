@@ -200,6 +200,108 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
     )
 
 
+def sample(text: str, name: str, **labels: str) -> float:
+    """The value of the sample ``name`` with exactly ``labels`` in a /metrics text, else 0."""
+    wanted = ",".join(f'{key}="{value}"' for key, value in sorted(labels.items()))
+    for line in text.splitlines():
+        if line.startswith("#") or " " not in line:
+            continue
+        key, value = line.rsplit(" ", 1)
+        if key.split("{")[0] != name:
+            continue
+        found = key[len(name) :].strip("{}")
+        if ",".join(sorted(found.split(","))) == wanted:
+            return float(value)
+    return 0.0
+
+
+# What each server of the metrics step was sent: the outcome each kind of call must end in.
+EXPECTED_OUTCOMES = {"ok": "ok", "refused": "error", "timeout": "timeout"}
+
+
+def verify_metrics_levels(lines: dict[str, list[dict]], sent: dict) -> None:
+    """Metrics and levels: what /metrics says of the calls matches the audit lines, call by
+    call, labels bounded; the audit is written at ERROR; no level writes a statement or a value
+    (step 6 of run.sh)."""
+    for server in ("log-error", "log-debug"):
+        text = sent[f"metrics-{server}"]["text"]
+        mine = lines.get(server, [])
+        calls = {line["request_id"]: line for line in mine if line["event"] == "tool_call"}
+        plan = {
+            rid: one["kind"]
+            for rid, one in sent.items()
+            if one.get("server") == server and rid.startswith("trace-metrics-")
+        }
+        counts = {outcome: 0 for outcome in ("ok", "error", "timeout")}
+        for kind in plan.values():
+            counts[EXPECTED_OUTCOMES[kind]] += 1
+        ended = {
+            rid: (calls.get(rid, {}).get("ok"), calls.get(rid, {}).get("error")) for rid in plan
+        }
+        wrong = {
+            rid: ended[rid]
+            for rid, kind in plan.items()
+            if rid not in calls
+            or (kind == "ok") != bool(calls[rid]["ok"])
+            or (kind == "timeout") != (calls[rid]["error"] == "CallTimeout")
+        }
+        check(
+            f"metrics {server}: {len(plan)} calls, each audited and ended as sent ({counts['ok']} "
+            f"ok, {counts['error']} refused by Trino, {counts['timeout']} timed out)",
+            len(calls) == len(plan) and not wrong,
+            wrong or len(calls),
+        )
+        check(
+            f"metrics {server}: tool_calls_total by tool and outcome = the audit lines",
+            all(
+                sample(text, "mcp_trino_tool_calls_total", tool="execute_query", outcome=outcome)
+                == count
+                for outcome, count in counts.items()
+            ),
+            [line for line in text.splitlines() if "tool_calls_total{" in line],
+        )
+        check(
+            f"metrics {server}: audit_lines_total counts the start and the calls written",
+            sample(text, "mcp_trino_audit_lines_total", event="server_start") == 1
+            and sample(text, "mcp_trino_audit_lines_total", event="tool_call") == len(plan)
+            and sample(text, "mcp_trino_audit_write_failures_total") == 0,
+            [line for line in text.splitlines() if "audit_" in line and not line.startswith("#")],
+        )
+        check(
+            f"metrics {server}: build_info names the version, the mode and the transport",
+            any(
+                line.startswith("mcp_trino_build_info{")
+                and 'identity_mode="jwt"' in line
+                and 'transport="streamable-http"' in line
+                for line in text.splitlines()
+            ),
+            [line for line in text.splitlines() if "build_info" in line],
+        )
+        check(
+            f"metrics {server}: no label names a caller, an application or a table",
+            not any(word in text for word in ('subject="', 'client_id="', 'table="', "alice")),
+            "",
+        )
+        duration = "mcp_trino_tool_call_duration_seconds"
+        slow = sample(text, f"{duration}_bucket", tool="execute_query", le="+Inf") - sample(
+            text, f"{duration}_bucket", tool="execute_query", le="2.0"
+        )
+        check(
+            f"metrics {server}: duration observed for each call, the timed out ones past 2 s",
+            sample(text, f"{duration}_count", tool="execute_query") == len(plan)
+            and slow == counts["timeout"],
+            [line for line in text.splitlines() if line.startswith(f"{duration}_bucket")],
+        )
+    technical = [
+        text
+        for text in open(f"{OUT}/mcp-log-error.log", encoding="utf-8")
+        if '"level":"INFO"' in text and '"logger":"mcp.audit"' not in text
+    ]
+    check(
+        "metrics log-error: no technical INFO line, every audit line", not technical, technical[:2]
+    )
+
+
 def verify_lifecycle(lines: dict[str, list[dict]]) -> None:
     """Every server's log opens with server_start (seq 0) and ends with server_stop, which
     counts what came between; a limit changed changes config_sha256, a secret never shows."""
@@ -431,6 +533,8 @@ def main() -> int:
         verify_trace_context(lines, sent)
     if steps == "all" or "trino-receives" in steps:
         verify_trino_receives(lines)
+    if steps == "all" or "metrics-levels" in steps:
+        verify_metrics_levels(lines, sent)
     if steps == "all" or "ranger" in steps:
         verify_ranger(lines)
     if steps == "all" or "lifecycle" in steps:

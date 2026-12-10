@@ -775,9 +775,12 @@ class LoggingAudit:
         *,
         transport: str = "",
         max_bytes: int = MAX_LINE_BYTES,
+        metrics: Any = None,
     ) -> None:
         """Use ``logger``, or the ``mcp.audit`` logger; ``transport`` is the server's
-        (``MCP_TRANSPORT``)."""
+        (``MCP_TRANSPORT``); ``metrics`` (`akko_mcp_trino.metrics.Metrics`), when given,
+        counts each line written."""
+        self._metrics = metrics
         self._log = logger or logging.getLogger("mcp.audit")
         self.instance = secrets.token_hex(6)
         self.transport = transport
@@ -801,6 +804,8 @@ class LoggingAudit:
         )
         line = bounded_line(line, self._max_bytes)
         self._log.info(_dumps(line), extra={"audit": line})
+        if self._metrics is not None:
+            self._metrics.audited(line)
 
     def record(self, event: Any) -> None:
         """Log the event as one compact JSON line, numbered."""

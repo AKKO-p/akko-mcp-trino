@@ -2,14 +2,20 @@
 
 Counts Trino queries, errors and latency, the reads of the context sources, the requests
 refused before any tool ran (by the door, or by the server's limits on tool calls), the tool
-calls in flight and the readiness probes; exposed on /metrics by the health app.
-A label names a source, a status, a cache result, a refusal reason or a readiness code from
-a bounded set, never an object, a user or a value. The readiness probe's own queries are not
+calls in flight and the readiness probes; the tool calls by tool and outcome, their duration
+and rows, and the audit's lines and write failures, read from the audit lines themselves
+(`Metrics.audited`); exposed on /metrics by the health app.
+A label names a source, a status, a cache result, a refusal reason, a readiness code, a tool
+known at start, an outcome or an audit event, from a bounded set, never an object, a caller,
+an application, a table or a value. The readiness probe's own queries are not
 counted as queries.
 A dedicated `CollectorRegistry` avoids global state shared across instances and tests.
 """
 
 from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from typing import Any
 
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
@@ -19,6 +25,33 @@ from prometheus_client import (
     Histogram,
     generate_latest,
 )
+
+from .audit import REFUSED, SERVER_START, SERVER_STOP, TOOL_CALL, CallTimeout
+
+# The buckets of a tool call's duration: those the OpenTelemetry semantic conventions for MCP
+# advise for the server's operations, in seconds.
+TOOL_CALL_SECONDS_BUCKETS = (0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 120, 300)
+ROW_BUCKETS = (1, 10, 100, 1000, 10000)
+# How a tool call ended: answered, failed, out of its time budget, cancelled by its client,
+# refused by the server's limits.
+OUTCOMES = ("ok", "error", "timeout", "cancelled", "refused")
+AUDIT_EVENTS = (TOOL_CALL, REFUSED, SERVER_START, SERVER_STOP)
+# The error the audit line of a call cancelled by its client names (tools.CANCELLED).
+_CANCELLED = "cancelled"
+# The label of a tool the server did not expose at start.
+OTHER_TOOL = "other"
+
+
+def outcome(line: Mapping[str, Any]) -> str:
+    """How the call of an audit line ended, one of `OUTCOMES`."""
+    if line.get("event") == REFUSED:
+        return "refused"
+    error = line.get("error") or ""
+    if not error and line.get("ok", True):
+        return "ok"
+    if error == CallTimeout.__name__:
+        return "timeout"
+    return "cancelled" if error == _CANCELLED else "error"
 
 
 class Metrics:
@@ -121,6 +154,78 @@ class Metrics:
             ["result"],
             registry=self.registry,
         )
+
+        self.tool_calls = Counter(
+            "mcp_trino_tool_calls_total",
+            "Tool calls, by tool (other for a tool not exposed at start) and outcome (ok, error, "
+            "timeout, cancelled, refused by the server's limits)",
+            ["tool", "outcome"],
+            registry=self.registry,
+        )
+        self.tool_call_duration = Histogram(
+            "mcp_trino_tool_call_duration_seconds",
+            "Duration of a tool call, by tool",
+            ["tool"],
+            buckets=TOOL_CALL_SECONDS_BUCKETS,
+            registry=self.registry,
+        )
+        self.tool_call_rows = Histogram(
+            "mcp_trino_tool_call_rows",
+            "Rows a tool call returned, by tool, when it returned rows",
+            ["tool"],
+            buckets=ROW_BUCKETS,
+            registry=self.registry,
+        )
+        self.audit_lines = Counter(
+            "mcp_trino_audit_lines_total",
+            "Audit lines written, by event (tool_call, refused, server_start, server_stop)",
+            ["event"],
+            registry=self.registry,
+        )
+        self.audit_write_failures = Counter(
+            "mcp_trino_audit_write_failures_total",
+            "Audit lines the server failed to write to stderr",
+            registry=self.registry,
+        )
+        self.build_info = Gauge(
+            "mcp_trino_build_info",
+            "1, labelled with the server's version, identity mode and transport",
+            ["version", "identity_mode", "transport"],
+            registry=self.registry,
+        )
+        self._tools: frozenset[str] = frozenset()
+
+    def known_tools(self, names: Iterable[str]) -> None:
+        """The tools the server exposes: the only values of the ``tool`` label besides
+        ``other``."""
+        self._tools = frozenset(names)
+
+    def built(self, version: str, identity_mode: str, transport: str) -> None:
+        """Set ``mcp_trino_build_info`` for this process."""
+        self.build_info.labels(
+            version=version, identity_mode=identity_mode, transport=transport
+        ).set(1)
+
+    def audited(self, line: Mapping[str, Any]) -> None:
+        """Count an audit line the server wrote and, for a tool call, a call refused by the
+        limits included, its tool, outcome, duration and rows."""
+        event = line.get("event")
+        if event not in AUDIT_EVENTS:
+            return
+        self.audit_lines.labels(event=event).inc()
+        tool = line.get("tool")
+        if event not in (TOOL_CALL, REFUSED) or not tool:
+            return
+        label = tool if tool in self._tools else OTHER_TOOL
+        self.tool_calls.labels(tool=label, outcome=outcome(line)).inc()
+        if event != TOOL_CALL:
+            return
+        duration = line.get("duration_ms")
+        if isinstance(duration, int):
+            self.tool_call_duration.labels(tool=label).observe(duration / 1000)
+        rows = line.get("rows")
+        if isinstance(rows, int) and not isinstance(rows, bool):
+            self.tool_call_rows.labels(tool=label).observe(rows)
 
     def jwks_fetched(self, ok: bool) -> None:
         """Count one read of the JWKS and record whether it succeeded."""
