@@ -192,9 +192,9 @@ la boucle du contexte.
 
 - En HTTP, cela se fait à l'arrêt de l'application, puis SIGTERM termine le processus avec le
   code 143.
-- En stdio avec un fournisseur, SIGTERM ferme et sort avec 0. Un SIGTERM pendant une fermeture la
-  laisse finir, et n'en lance jamais une autre.
-- Sans fournisseur, SIGTERM termine le processus.
+- En stdio avec un fournisseur, SIGTERM ou Ctrl+C ferme et sort avec 0. Un signal pendant une
+  fermeture la laisse finir, et n'en lance jamais une autre.
+- Sans fournisseur, le signal termine le processus.
 
 Une lecture qui ignore son annulation ne retient pas l'arrêt plus de quelques secondes ; asyncio
 peut alors écrire, une seule fois, qu'une tâche en attente a été détruite.

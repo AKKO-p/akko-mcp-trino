@@ -181,9 +181,9 @@ the context loop.
 
 - Over HTTP, this happens in the application's shutdown, and SIGTERM then ends the process with
   exit code 143.
-- Over stdio with a provider, SIGTERM closes and exits with 0. A SIGTERM during a close lets that
-  close finish, and never starts another.
-- Without a provider, SIGTERM ends the process.
+- Over stdio with a provider, SIGTERM or Ctrl+C closes and exits with 0. A signal during a close
+  lets that close finish, and never starts another.
+- Without a provider, the signal ends the process.
 
 A read that ignores its cancellation does not hold up the stop for more than a few seconds;
 asyncio may then log, once, that a pending task was destroyed.

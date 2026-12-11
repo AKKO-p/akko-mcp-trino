@@ -126,7 +126,9 @@ démarrer.
 | `MCP_USER_TOKEN` | stdio seulement : le token d'accès de l'utilisateur, vérifié comme un en-tête bearer | aucun (obligatoire quand `MCP_AUTH_REQUIRED=true`) |
 | `MCP_STATELESS_HTTP` | `streamable-http` seulement : `true` sert chaque requête seule, sans session, si bien que n'importe quel réplica répond à n'importe quel client, quelle que soit sa révision du protocole ; `false` garde une session par client dans le processus, et un client d'une révision 2025 a alors besoin d'une affinité vers un réplica. Voir [Plusieurs instances](scaling.md) | `true` |
 | `MCP_SHUTDOWN_DELAY_SECONDS` | transports HTTP : à SIGTERM, secondes pendant lesquelles le serveur sert encore, chaque réponse fermant sa connexion, pour que le répartiteur et les clients passent aux autres réplicas | `5` |
-| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | transports HTTP : ensuite, secondes laissées aux appels en cours pour finir, avant que le serveur annule leurs requêtes Trino et s'arrête | `MCP_CALL_TIMEOUT_SECONDS`, sinon `TRINO_QUERY_TIMEOUT_SECONDS`, sinon `120` |
+| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | transports HTTP : ensuite, secondes laissées aux appels en cours pour finir, avant que le serveur annule leurs requêtes Trino et s'arrête. Un client au repos n'est pas attendu (voir [Un arrêt propre](scaling.md#un-arrêt-propre)) | `MCP_CALL_TIMEOUT_SECONDS`, sinon `TRINO_QUERY_TIMEOUT_SECONDS`, sinon `120` |
+| `MCP_REQUEST_HEADER_SECONDS` | transports HTTP, les deux ports : secondes dont une connexion dispose pour envoyer une requête complète (ses en-têtes), 0 ou plus. Au-delà, la connexion est fermée et comptée. Une connexion dont une requête est en cours n'est jamais fermée par cette borne. `0` ne pose aucune limite | `30` |
+| `MCP_REQUEST_BODY_SECONDS` | transports HTTP : secondes dont une requête dispose pour envoyer tout son corps, 0 ou plus. Au-delà, il lui est répondu `408` et sa connexion est fermée. `0` ne pose aucune limite. La taille d'un corps est bornée elle aussi, par `MCP_MAX_SQL_CHARS` (voir [Sécurité](security.md#les-requêtes-qui-ne-finissent-pas)) | `30` |
 
 ## Audit
 

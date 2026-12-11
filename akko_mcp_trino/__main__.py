@@ -21,13 +21,15 @@ import os
 import signal
 import sys
 import threading
+import time
 from collections.abc import Callable
 from typing import Any
 
 import uvicorn
+from uvicorn.config import STARTUP_FAILURE
 
 from . import OTEL_DROPPED, __version__, spans
-from .app import build_asgi_app, run_stdio, transports_supported
+from .app import adds_tools, build_asgi_app, run_stdio, transports_supported
 from .audit import AUDIT_VERSION, MAX_LINE_BYTES, LoggingAudit
 from .auth import accepted_audiences, build_auth
 from .config import (
@@ -42,6 +44,7 @@ from .context.loading import close_providers, load_providers
 from .execution import CallGate
 from .extensions import Extension, extension_names, load_extensions
 from .health import LoopWatch, build_health_app
+from .http_limits import body_limit
 from .lifecycle import STOP_ERROR, STOP_SIGNAL, start_fields, stop_reason
 from .log_writer import AuditGuard, LineWriter
 from .logs import configure_logging, uvicorn_log_config
@@ -50,7 +53,16 @@ from .otel import DROPPED_NOTICE
 from .parse_pool import close_all as close_parse_pools
 from .plugins import tool_registrars
 from .server import build_server
-from .shutdown import Drain, serve
+from .shutdown import (
+    CANCEL_SECONDS,
+    Drain,
+    Handling,
+    StdioStop,
+    force_exit,
+    http_config,
+    reserve_port,
+    serve,
+)
 from .trino_client import resolve_identity
 
 
@@ -76,6 +88,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def _audiences(extensions: list[Extension]) -> list[str]:
     return [a for ext in extensions for a in ext.audiences()]
+
+
+def _limit(seconds: float) -> str:
+    return f"within {seconds:g} s" if seconds > 0 else "without a time limit"
 
 
 def _algorithms(config: Config) -> list[str]:
@@ -158,6 +174,9 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         + f"; on SIGTERM {config.shutdown_delay_seconds:g} s of answers that close their "
         f"connection, then {config.shutdown_timeout():g} s for the calls in flight, then their "
         "Trino queries are cancelled",
+        f"HTTP requests: headers received {_limit(config.request_header_seconds)}, a body "
+        f"of {body_limit(config, other_tools=adds_tools(config, extensions))} bytes at most "
+        f"received {_limit(config.request_body_seconds)}",
         f"agent SQL: up to {config.max_sql_chars} characters, brackets nested "
         f"{config.max_sql_nesting} deep at most, refused past either before it is parsed; "
         f"parsed by {config.sql_parse_workers} worker processes within "
@@ -341,23 +360,31 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
     # The providers are closed, then the context loop, once the server stops. Over
     # HTTP, uvicorn shuts the app down on SIGTERM, then lets the signal end the
     # process: the close is in the app's shutdown, and so is the server_stop line. Over
-    # stdio, SIGTERM writes the server_stop line; then, with a provider, it closes and exits
-    # 0, or lets a close under way end the process; without one, the signal ends the
-    # process as in 0.7.2, once the parse workers are closed.
+    # stdio, SIGTERM and Ctrl+C cancel the calls in Trino and write the server_stop line; then,
+    # with a provider, they close and exit 0, or let a close under way end the process; without
+    # one, the signal ends the process as in 0.7.2, once the parse workers are closed.
+    handling = Handling()
+    mcp.middleware.append(handling)
     if config.transport == "stdio":
 
-        def on_term(*_: object) -> None:
+        def end() -> bool:
+            deadline = time.monotonic() + CANCEL_SECONDS
+            gate.cancel_all(wait=CANCEL_SECONDS)
+            handling.settle(deadline)  # the audit lines of the calls cancelled, before the last
             audit.stop(STOP_SIGNAL)
             if closing:
-                return
+                return False
             close_context()
+            # The spans not sent yet, for a moment only: their collector may not answer.
+            sending = threading.Thread(target=spans.stop, daemon=True)
+            sending.start()
+            sending.join(CANCEL_SECONDS)
+            writer.close()  # the process ends without another chance to write
             if started:
-                sys.exit(0)
-            writer.close()  # the signal ends the process without another chance to write
-            signal.signal(signal.SIGTERM, signal.SIG_DFL)
-            os.kill(os.getpid(), signal.SIGTERM)
+                os._exit(0)
+            return True
 
-        signal.signal(signal.SIGTERM, on_term)
+        StdioStop(end).install()
 
     # Over HTTP, the app shuts down after a signal, or after a start that failed (a port in
     # use): the drain tells which.
@@ -367,6 +394,11 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         audit.stop(STOP_SIGNAL if drain.signalled else STOP_ERROR)
         close_context()
         writer.close()  # uvicorn lets the signal end the process once the app is down
+
+    def last_words() -> None:
+        audit.stop(STOP_SIGNAL)
+        close_parse_pools()
+        writer.close()
 
     metrics.known_tools(exposed)
     metrics.built(__version__, config.trino_identity_mode, config.transport)
@@ -388,6 +420,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
             gate,
             drain,
             writer,
+            last_words,
+            handling,
         )
     except BaseException as exc:
         ended = exc
@@ -411,9 +445,12 @@ def _serve(  # pragma: no cover - process glue, proven by running it
     gate: CallGate,
     drain: Drain,
     writer: LineWriter,
+    last_words: Callable[[], None],
+    handling: Handling,
 ) -> None:
     """Serve on the configured transport until the server stops; over HTTP, a stop cancels
-    the Trino queries of the calls still running through ``gate``."""
+    the Trino queries of the calls still running through ``gate``; ``last_words`` is what a
+    forced exit still writes, and ``handling`` the messages under way."""
     log = logging.getLogger(__name__)
     log_config = uvicorn_log_config(config.log_format, writer)
     watch = LoopWatch()
@@ -448,23 +485,36 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         )
         return
 
-    threading.Thread(
-        target=lambda: uvicorn.run(
-            build_health_app(
-                client,
-                metrics=metrics,
-                timeout=config.ready_timeout_seconds,
-                cache_seconds=config.ready_cache_seconds,
-                keep_seconds=config.ready_keep_seconds,
-                watch=watch,
-                audit_blocked=gate.guard.blocked if gate.guard is not None else None,
-            ),
-            host="0.0.0.0",
-            port=config.health_port,
-            log_level="warning",
-            log_config=log_config,
+    try:
+        health_socket = reserve_port(config.health_port)
+    except OSError as exc:
+        log.error(
+            "the health port cannot be opened, so the server does not start: "
+            "MCP_HEALTH_PORT=%d: %s",
+            config.health_port,
+            exc.strerror or exc,
+        )
+        stopped()
+        sys.exit(STARTUP_FAILURE)  # as for the MCP port
+
+    on_header_timeout = metrics.refusals.labels(reason="request_header_timeout").inc
+    health = http_config(
+        build_health_app(
+            client,
+            metrics=metrics,
+            timeout=config.ready_timeout_seconds,
+            cache_seconds=config.ready_cache_seconds,
+            keep_seconds=config.ready_keep_seconds,
+            watch=watch,
+            audit_blocked=gate.guard.blocked if gate.guard is not None else None,
         ),
-        daemon=True,
+        header_seconds=config.request_header_seconds,
+        on_header_timeout=on_header_timeout,
+        log_level="warning",
+        log_config=log_config,
+    )
+    threading.Thread(
+        target=lambda: uvicorn.Server(health).run(sockets=[health_socket]), daemon=True
     ).start()
 
     app = build_asgi_app(
@@ -494,6 +544,10 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         drain=drain,
         delay=config.shutdown_delay_seconds,
         timeout=config.shutdown_timeout(),
+        header_seconds=config.request_header_seconds,
+        on_header_timeout=on_header_timeout,
+        force=lambda sig: force_exit(sig, gate.cancel_all, last_words),
+        handling=handling if config.transport == "sse" else None,
         log_config=log_config,
     )
 

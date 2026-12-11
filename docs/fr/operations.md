@@ -270,10 +270,12 @@ requête sans token, la cinquième ligne de son processus :
 | la raison d'une extension | la sienne | `client_not_allowed`, `insufficient_scope` avec [`token-policy`](modules.md#token-policy) ; une raison qui n'est pas un mot court en minuscules est écrite et comptée comme `extension_refused` |
 | `host_not_allowed` | 421 | un `Host` hors de `MCP_ALLOWED_HOSTS` |
 | `origin_not_allowed` | 403 | un en-tête `Origin` alors que `MCP_ALLOWED_HOSTS` est posé |
-| `payload_too_large` | 413 | un corps au-delà de la limite du SDK |
+| `payload_too_large` | 413 | un corps plus gros que tout appel que ce serveur accepte (voir [Sécurité](security.md#les-requêtes-qui-ne-finissent-pas)) |
+| `transport_refused` | 408 | un corps qui n'est pas arrivé en entier en `MCP_REQUEST_BODY_SECONDS` ; tout autre statut par lequel le transport refuse |
+| `request_header_timeout` | aucun | une connexion fermée après `MCP_REQUEST_HEADER_SECONDS` sans requête complète, sur l'un ou l'autre port : seulement comptée, car aucune requête n'a été faite, elle n'écrit pas de ligne d'audit |
 | `session_invalid` | 404 | une session MCP que le serveur ne connaît pas (celle d'un autre réplica, ou expirée) ; seulement avec `MCP_STATELESS_HTTP=false` ou `sse` |
 | `not_found` | 404 | un chemin que le serveur ne sert pas |
-| `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | ce que refuse le transport MCP : un corps illisible, une méthode, un `Accept` ou un `Content-Type` qu'il ne sert pas |
+| `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | ce que refuse le transport MCP : un corps illisible, une méthode, un `Accept` ou un `Content-Type` qu'il ne sert pas. Sans session (`MCP_STATELESS_HTTP=true`), un client d'une révision 2025 qui demande un flux par `GET` reçoit 405 et continue : `method_not_allowed` n'est alors pas le signe d'un défaut |
 | `busy` | 0 | un appel de tool au-delà de `MCP_MAX_CONCURRENT_CALLS` ; l'agent reçoit une erreur de tool de `kind` `busy` |
 | `audit_unavailable` | 0 | un appel de tool alors que l'audit ne peut pas être écrit, avec `MCP_AUDIT_REQUIRED=true` |
 | `rate_limited` | 0 | un appel de tool au-delà du débit de l'appelant ou de l'application (`MCP_RATE_LIMIT_*`) ; l'agent reçoit une erreur de tool de `kind` `rate_limited` avec `retry_after_seconds` |

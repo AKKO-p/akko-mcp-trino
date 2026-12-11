@@ -132,6 +132,7 @@ class Metrics:
             "Requests refused before any tool ran, by reason (the audit line's reason: "
             "missing_token, invalid_token, wrong_audience, client_not_allowed, "
             "insufficient_scope, host_not_allowed, payload_too_large, session_invalid...; "
+            "request_header_timeout for a connection closed without a complete request; "
             "busy and rate_limited for a tool call the server's limits refused)",
             ["reason"],
             registry=self.registry,
