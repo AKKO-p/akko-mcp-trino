@@ -20,6 +20,7 @@ All notable changes to this project are documented here. The format follows
 - `types_cut` in the answer of `describe_table`: the columns whose type was longer than `MCP_MAX_CELL_CHARS`.
 
 ### Changed
+- urllib3 2.6.0 at least (was 2.0): the server reads a page of Trino piece by piece, which older releases cannot do, and 2.6.0 decompresses a compressed page only as far as it is read.
 - `/health` watches the event loop that serves the tools: it answers 503 (`stalled`) once that loop has not run for 30 seconds, so that Kubernetes restarts a pod that would answer nobody.
 - A request body larger than any call the server accepts is refused 413, before it is read when its `Content-Length` says so. The limit follows `MCP_MAX_SQL_CHARS` (1.6 MB with the defaults); with a plugin or an extension that adds tools, it stays the SDK's 4 MiB.
 - Trino's message in an error is cut past 8000 characters.

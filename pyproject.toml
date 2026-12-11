@@ -45,7 +45,9 @@ dependencies = [
   "cryptography>=50.0.1",
   # Imported directly: its InsecureRequestWarning, which the server silences for an unverified
   # Trino (trino_client.quiet_unverified_trino). The Trino client brings it through requests.
-  "urllib3>=2.0,<3",
+  # 2.6.0: HTTPResponse.read1, with which trino_session reads a page piece by piece, and a
+  # compressed page decompressed only as far as it is read (CVE-2025-66471).
+  "urllib3>=2.6.0,<3",
 ]
 
 [project.optional-dependencies]
