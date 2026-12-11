@@ -307,16 +307,16 @@ from tests.recordings import replay  # answers an httpx.Request from the recorde
 SECRET = 'a-"secret\\é-to-find'
 
 NAMES = ContractNames(
-    catalog="warehouse",                  # a Trino catalog the provider maps
-    unmapped_catalog="lakeside",          # one it does not map
+    catalog="warehouse",  # a Trino catalog the provider maps
+    unmapped_catalog="lakeside",  # one it does not map
     described=TableRef("warehouse", "ledger", "invoices"),
     partitioned=TableRef("warehouse", "ledger", "payments"),
     partition_column="booking_month",
-    dropped=TableRef("warehouse", "ledger", "refunds"),     # marked deleted in the data catalog
-    unknown=TableRef("warehouse", "ledger", "ghosts"),      # not in the data catalog
+    dropped=TableRef("warehouse", "ledger", "refunds"),  # marked deleted in the data catalog
+    unknown=TableRef("warehouse", "ledger", "ghosts"),  # not in the data catalog
     trap=TableRef("warehouse", "o'brien.été", "l'année fiscale.v2"),
-    term_column="invoice_total",          # a column of `described` with a served term
-    foreign_glossary="personnel",         # a glossary outside the allow list
+    term_column="invoice_total",  # a column of `described` with a served term
+    foreign_glossary="personnel",  # a glossary outside the allow list
 )
 
 
@@ -419,8 +419,8 @@ class TestMyProviderContract(ContextContract, GateContract):
     def gate(self, harness):
         return GateHarness(
             contract=harness,
-            hidden_table=TableRef("warehouse", "ledger", "payroll"),         # described
-            hidden_column="discount_code",                                   # of `described`
+            hidden_table=TableRef("warehouse", "ledger", "payroll"),  # described
+            hidden_column="discount_code",  # of `described`
             hidden_join_target=TableRef("warehouse", "ledger", "payments"),  # joined from it
         )
 ```

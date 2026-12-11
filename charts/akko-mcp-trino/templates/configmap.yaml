@@ -36,6 +36,8 @@
   "MCP_READY_TIMEOUT_SECONDS" $v.limits.readyTimeoutSeconds
   "MCP_READY_CACHE_SECONDS" $v.limits.readyCacheSeconds
   "MCP_READY_KEEP_SECONDS" $v.limits.readyKeepSeconds
+  "MCP_REQUEST_HEADER_SECONDS" $v.limits.requestHeaderSeconds
+  "MCP_REQUEST_BODY_SECONDS" $v.limits.requestBodySeconds
   "MCP_AUDIT_REFUSALS_PER_MINUTE" $v.server.auditRefusalsPerMinute
   "MCP_SHUTDOWN_DELAY_SECONDS" $v.shutdown.delaySeconds
   "MCP_SHUTDOWN_TIMEOUT_SECONDS" (include "mcp-trino.shutdownTimeout" . | float64)

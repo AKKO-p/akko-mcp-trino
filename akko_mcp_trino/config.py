@@ -186,6 +186,10 @@ DEFAULT_STATELESS_HTTP = True
 DEFAULT_SHUTDOWN_DELAY_SECONDS = 5.0
 DEFAULT_SHUTDOWN_TIMEOUT_SECONDS = 120.0
 MAX_PROFILE_MAX_CONCURRENT = 64
+# The time a client has to send a request, its headers (from the connection) then its whole body.
+# Past it, the connection is closed, or the request answered 408. 0 sets none.
+DEFAULT_REQUEST_HEADER_SECONDS = 30.0
+DEFAULT_REQUEST_BODY_SECONDS = 30.0
 # The tool calls one process runs at once, each in a thread of its own (MCP_MAX_CONCURRENT_CALLS),
 # and the most it may be set to. Past them a call is refused at once (``busy``), never queued: a
 # call that needs no Trino never waits behind calls stuck on a Trino that does not answer. 32
@@ -361,6 +365,9 @@ class Config:
     # call budget, see `shutdown_timeout`).
     shutdown_delay_seconds: float = DEFAULT_SHUTDOWN_DELAY_SECONDS
     shutdown_timeout_seconds: Optional[float] = None
+    # The seconds a client has to send the headers of a request, then its body (0: no limit).
+    request_header_seconds: float = DEFAULT_REQUEST_HEADER_SECONDS
+    request_body_seconds: float = DEFAULT_REQUEST_BODY_SECONDS
     # Tools another package adds (entry point group `akko_mcp_trino.tools`),
     # by plugin name, comma-separated. Empty serves the generic tools only.
     tool_plugins: str = ""
@@ -591,6 +598,8 @@ class Config:
         for name, value in (
             ("MCP_SHUTDOWN_DELAY_SECONDS", self.shutdown_delay_seconds),
             ("MCP_SHUTDOWN_TIMEOUT_SECONDS", self.shutdown_timeout()),
+            ("MCP_REQUEST_HEADER_SECONDS", self.request_header_seconds),
+            ("MCP_REQUEST_BODY_SECONDS", self.request_body_seconds),
         ):
             if not (math.isfinite(value) and value >= 0):
                 found.append(f"{name}={value:g}: a number of seconds, 0 or more")
@@ -1177,6 +1186,12 @@ class Config:
             ),
             shutdown_timeout_seconds=_seconds_or_none(
                 os.environ.get("MCP_SHUTDOWN_TIMEOUT_SECONDS")
+            ),
+            request_header_seconds=float(
+                os.environ.get("MCP_REQUEST_HEADER_SECONDS", str(DEFAULT_REQUEST_HEADER_SECONDS))
+            ),
+            request_body_seconds=float(
+                os.environ.get("MCP_REQUEST_BODY_SECONDS", str(DEFAULT_REQUEST_BODY_SECONDS))
             ),
             tool_plugins=os.environ.get("MCP_TOOL_PLUGINS", ""),
             toolsets=os.environ.get("MCP_TOOLSETS"),

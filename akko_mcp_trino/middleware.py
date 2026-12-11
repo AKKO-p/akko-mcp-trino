@@ -108,6 +108,7 @@ TRANSPORT_REFUSALS = {
     403: "origin_not_allowed",
     405: "method_not_allowed",
     406: "not_acceptable",
+    408: "request_body_timeout",
     409: "conflict",
     413: "payload_too_large",
     415: "unsupported_media_type",

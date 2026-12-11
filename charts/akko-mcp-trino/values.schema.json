@@ -632,6 +632,20 @@
           ],
           "exclusiveMinimum": 0
         },
+        "requestHeaderSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "requestBodySeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
         "readyKeepSeconds": {
           "type": [
             "number",

@@ -269,6 +269,11 @@ limits:
   readyTimeoutSeconds: null
   readyCacheSeconds: null
   readyKeepSeconds: null
+  # How long a client may take to send a request: its headers, from the connection (past it the
+  # connection is closed, MCP_REQUEST_HEADER_SECONDS, 30), then its whole body (past it the
+  # request is answered 408, MCP_REQUEST_BODY_SECONDS, 30). 0 sets no limit.
+  requestHeaderSeconds: null
+  requestBodySeconds: null
 
 # Read commands the allow-list refuses, opened one by one (MCP_EXTRA_READ_COMMANDS).
 # Some reads, such as SHOW STATS or EXPLAIN, can show facts beyond a row filter or a
@@ -346,8 +351,9 @@ startupProbe:
 
 # A clean stop (see docs/en/scaling.md). On SIGTERM the server keeps serving `delaySeconds`,
 # each answer closing its connection, while the pod leaves the Service's endpoints and the load
-# balancers; then it stops accepting connections and gives the calls in flight `timeoutSeconds`
-# to end; past that, it cancels their Trino queries in Trino and exits.
+# balancers; then it stops accepting connections, ends the requests that carry no call, and gives
+# the calls in flight `timeoutSeconds` to end; past that, it cancels their Trino queries in Trino
+# and exits. A pod that runs no call stops after `delaySeconds`.
 shutdown:
   delaySeconds: 5              # MCP_SHUTDOWN_DELAY_SECONDS
   # MCP_SHUTDOWN_TIMEOUT_SECONDS. null: the longest a call may run, limits.callTimeoutSeconds,

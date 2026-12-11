@@ -491,6 +491,7 @@ def test_an_extensions_odd_reason_is_kept_out_of_the_counters_labels():
         (403, {}, "origin_not_allowed"),
         (400, {}, "bad_request"),
         (406, {}, "not_acceptable"),
+        (408, {}, "request_body_timeout"),
         (415, {}, "unsupported_media_type"),
         (404, {"mcp-session-id": "inventee"}, "session_invalid"),
         (404, {}, "not_found"),

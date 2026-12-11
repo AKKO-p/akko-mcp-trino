@@ -199,6 +199,29 @@ limit), keyed on the same subject. The real capacity limit stays in Trino: resou
 server's `TRINO_SOURCE` ([Operations](operations.md#scaling-and-resource-groups)), and the bound on
 calls at once of each replica (`MCP_MAX_CONCURRENT_CALLS`, refused `busy` past it).
 
+## Requests that never end
+
+A client that sends nothing, or never finishes what it sends, costs the server a connection and
+memory, before any token is verified for the first. Three bounds limit it:
+
+- a connection that sent no complete request (its headers) within `MCP_REQUEST_HEADER_SECONDS` (30)
+  is closed, on the MCP port and on the health port;
+- a request whose body is not received whole within `MCP_REQUEST_BODY_SECONDS` (30) is answered
+  `408`, and its connection closed;
+- a body larger than any call this server accepts is answered `413`, before it is read when its
+  `Content-Length` says so. The bound follows `MCP_MAX_SQL_CHARS`: 12 bytes a character (the most
+  JSON takes for one) and a margin, 1.6 MB with the defaults, which `--check` prints. With a tool
+  plugin, or an extension that adds tools, it is the MCP SDK's own limit, 4 MiB.
+
+With `MCP_AUTH_REQUIRED=true`, a request without a valid token is refused before its body is read.
+These bounds limit how long a client holds a connection, not how many it opens: a client that opens
+connections faster than they are closed can still use up the file descriptors of a pod, and the
+health port with them. And a verified caller that sends many bodies close to the size limit at
+once slows the calls of the others by a second or so, the time to parse them. Limit the connections
+and the requests of one address in what stands in front of the server
+(the ingress controller, the router, the load balancer), and let only it reach the MCP port
+(`networkPolicy` in the chart).
+
 ## Audit
 
 Every tool call writes one audit line, keyed by `X-Request-Id`, and so does every request refused

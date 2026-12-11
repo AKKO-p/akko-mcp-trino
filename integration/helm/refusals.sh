@@ -58,6 +58,9 @@ renders "the bound on calls at once, the rate limits and /ready reach the server
   'MCP_READY_TIMEOUT_SECONDS: "2.5"' -- -f values.yaml \
   --set limits.maxConcurrentCalls=16,limits.maxConcurrentCallsPerCaller=4,limits.rateLimitCallerPerMinute=0,limits.rateLimitClientPerMinute=120 \
   --set-json limits.readyTimeoutSeconds=2.5
+renders "the time a client has to send a request reaches the server" templates/configmap.yaml \
+  'MCP_REQUEST_HEADER_SECONDS: "10"' 'MCP_REQUEST_BODY_SECONDS: "0"' -- -f values.yaml \
+  --set limits.requestHeaderSeconds=10,limits.requestBodySeconds=0
 renders "the health port on its own ClusterIP Service" templates/service.yaml \
   'name: t-akko-mcp-trino-health' 'type: ClusterIP' -- -f values.yaml --set service.type=LoadBalancer,service.acknowledgePlainHttp=true
 renders "the router may read the Route's certificate Secret" templates/route.yaml \

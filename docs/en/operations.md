@@ -271,10 +271,13 @@ An example line, a request without a token, the fifth line of its process:
 | an extension's reason | its own | `client_not_allowed`, `insufficient_scope` with [`token-policy`](modules.md#token-policy); a reason that is not a short lower-case word is written and counted as `extension_refused` |
 | `host_not_allowed` | 421 | a `Host` outside `MCP_ALLOWED_HOSTS` |
 | `origin_not_allowed` | 403 | an `Origin` header while `MCP_ALLOWED_HOSTS` is set |
-| `payload_too_large` | 413 | a body past the SDK's limit |
+| `payload_too_large` | 413 | a body larger than any call this server accepts (see [Security](security.md#requests-that-never-end)) |
+| `request_body_timeout` | 408 | a body not received whole within `MCP_REQUEST_BODY_SECONDS` |
+| `transport_refused` | any other | any other status the transport refuses with |
+| `request_header_timeout` | none | a connection closed after `MCP_REQUEST_HEADER_SECONDS` without a complete request, on either port: counted only, since no request was made, it writes no audit line |
 | `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired), or one that another caller opened; only with `MCP_STATELESS_HTTP=false` or `sse` |
 | `not_found` | 404 | a path the server does not serve |
-| `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve |
+| `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve. Without a session (`MCP_STATELESS_HTTP=true`), a client of a 2025 revision that asks for a stream with `GET` is answered 405 and goes on: `method_not_allowed` is then no sign of a fault |
 | `busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS`; the agent receives a tool error of `kind` `busy` |
 | `caller_busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS_PER_CALLER`, while the server has room for other callers; the agent receives a tool error of `kind` `busy` |
 | `audit_unavailable` | 0 | a tool call while the audit cannot be written, with `MCP_AUDIT_REQUIRED=true` |

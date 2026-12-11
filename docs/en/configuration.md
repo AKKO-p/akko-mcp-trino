@@ -123,7 +123,9 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | `MCP_USER_TOKEN` | stdio only: the user's access token, verified like a bearer header | none (required when `MCP_AUTH_REQUIRED=true`) |
 | `MCP_STATELESS_HTTP` | `streamable-http` only: `true` serves each request on its own, without a session, so any replica answers any client, whatever its protocol revision; `false` keeps a session per client in the process, and a client of a 2025 revision then needs an affinity to one replica. See [Several instances](scaling.md) | `true` |
 | `MCP_SHUTDOWN_DELAY_SECONDS` | HTTP transports: on SIGTERM, seconds the server keeps serving, each answer closing its connection, so that the load balancer and the clients move to the other replicas | `5` |
-| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | HTTP transports: then, seconds the calls in flight have to end before the server cancels their Trino queries and exits | `MCP_CALL_TIMEOUT_SECONDS`, else `TRINO_QUERY_TIMEOUT_SECONDS`, else `120` |
+| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | HTTP transports: then, seconds the calls in flight have to end before the server cancels their Trino queries and exits. A client at rest is not waited for (see [A clean stop](scaling.md#a-clean-stop)) | `MCP_CALL_TIMEOUT_SECONDS`, else `TRINO_QUERY_TIMEOUT_SECONDS`, else `120` |
+| `MCP_REQUEST_HEADER_SECONDS` | HTTP transports, both ports: seconds a connection has to send a complete request (its headers), 0 or more. Past it, the connection is closed and counted. A connection with a request in progress is never closed by it. `0` sets no limit | `30` |
+| `MCP_REQUEST_BODY_SECONDS` | HTTP transports: seconds a request has to send its whole body, 0 or more. Past it, the request is answered `408` and its connection closed. `0` sets no limit. The size of a body is bounded too, by `MCP_MAX_SQL_CHARS` (see [Security](security.md#requests-that-never-end)) | `30` |
 
 ## Audit
 
