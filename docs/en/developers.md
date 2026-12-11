@@ -47,6 +47,7 @@ Every file in `akko_mcp_trino/` has one responsibility and its tests, in `tests/
 | `trino_client.py` | the Trino connection, the identity modes (`jwt`, `impersonation`, `oauth2`, `service` in the core) and the time budgets |
 | `token_exchange.py` | OAuth 2.0 Token Exchange (RFC 8693): a token for Trino in exchange for the caller's |
 | `bounded_http.py` | one exchange with the identity provider, bounded in time and in size (the JWKS, the token exchange) |
+| `http_limits.py` | what one HTTP connection may hold: the time to send a request, the size of its body |
 | `health.py`, `metrics.py` | `/health`, `/ready` and `/metrics`; the Prometheus counters |
 | `server.py`, `app.py`, `__main__.py` | assembly, transport, entrypoint and `--check` |
 | `context/` | the context providers: protocol, types, chain, visibility filter, the `file` provider |

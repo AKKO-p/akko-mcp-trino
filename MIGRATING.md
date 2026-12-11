@@ -1,5 +1,22 @@
 # Migrating
 
+## From 0.10.0 to 0.10.1
+
+No setting changes its meaning, and nothing has to change. What an operator may notice:
+
+- **Fewer `SELECT 1` in Trino.** `/ready` keeps a good answer for a minute. A Trino that stops is
+  then seen by the readiness probe within that minute; the agents' calls see it at once.
+  `MCP_READY_KEEP_SECONDS=0` restores the probes of 0.10.0.
+- **Values of `execute_query`.** `NaN` and infinities are texts, timestamps keep all their digits:
+  a reader that parsed `NaN` as a bare word, or expected six digits at most, must accept both.
+- **Connections that say nothing** are closed after 30 seconds, and a request body not received in
+  30 seconds is answered 408 (`MCP_REQUEST_HEADER_SECONDS`, `MCP_REQUEST_BODY_SECONDS`).
+- **Refused requests past 600 a minute**, for one reason and one caller, are counted in one audit
+  line. `MCP_AUDIT_REFUSALS_PER_MINUTE=0` writes every one.
+- **A health port in use** now refuses the start.
+- **Several callers on one server.** `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` keeps one of them from
+  taking every slot; it is off by default.
+
 ## From 0.9.0 to 0.10.0
 
 Nothing is removed. A reader of the audit line of 0.9.0 reads the same fields, with the same

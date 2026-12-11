@@ -6,6 +6,45 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-12
+
+### Added
+- `TRINO_CANCEL_TIMEOUT_SECONDS` (2): how long a call waits for Trino to confirm the cancel of its query. A cancel that is not confirmed is sent again in the background.
+- `TRINO_MAX_PAGE_BYTES` (33554432): the most bytes of one page of Trino's answer, decompressed. Past it, the query is stopped and the error names the setting.
+- `MCP_READY_KEEP_SECONDS` (60): how long a `ready` answer of `/ready` is kept. Trino receives at most one probe a minute from each replica, and none while agents' queries succeed; the probe carries the client tag `mcp-ready`. A failed answer is still kept `MCP_READY_CACHE_SECONDS` (5). Set it to `0` for the probes of 0.10.0.
+- `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` (0, no limit): the tool calls one caller may run at once. Past it, only that caller is refused `busy`, with the audit and metric reason `caller_busy`.
+- `MCP_REQUEST_HEADER_SECONDS` (30) and `MCP_REQUEST_BODY_SECONDS` (30): how long a client may take to send the headers of a request, then its body. Past the first, the connection is closed, on both ports, and counted (`request_header_timeout`); past the second, the request is answered 408 (`request_body_timeout`). `0` sets no limit.
+- `MCP_AUDIT_REQUIRED` (`false`): with `true`, no tool call runs while its audit line cannot be written, the agent receives an error of `kind` `audit_unavailable` and `/ready` answers 503.
+- `MCP_AUDIT_REFUSALS_PER_MINUTE` (600): the `refused` lines of one reason and one verified caller written a minute. The others are counted in one line (`repeated`, `since`, `client_ips`), and all of them in the metric. `0` writes every one.
+- Metrics `mcp_trino_audit_lines_dropped_total` and `mcp_trino_audit_stalled`.
+- `types_cut` in the answer of `describe_table`: the columns whose type was longer than `MCP_MAX_CELL_CHARS`.
+
+### Changed
+- `/health` watches the event loop that serves the tools: it answers 503 (`stalled`) once that loop has not run for 30 seconds, so that Kubernetes restarts a pod that would answer nobody.
+- A request body larger than any call the server accepts is refused 413, before it is read when its `Content-Length` says so. The limit follows `MCP_MAX_SQL_CHARS` (1.6 MB with the defaults); with a plugin or an extension that adds tools, it stays the SDK's 4 MiB.
+- Trino's message in an error is cut past 8000 characters.
+- Helm chart 0.4.2 (`appVersion` 0.10.1): a value for each new setting (`limits.*`, `server.*`), each empty, so that the server's default applies.
+
+### Security
+- An MCP session (`sse`, or `MCP_STATELESS_HTTP=false`) is served only to the caller and application that opened it. Any other valid token that named its id could use it, cancel its calls or end it. A renewed token of the same caller keeps the session.
+- With https set for Trino, a next page offered over http is refused: the query and its credentials no longer follow it.
+
+### Fixed
+- Values: a timestamp or a time keeps every digit Trino sent, up to the picosecond; a year past 9999 or before 1 is written as Trino writes it; a number that is not finite is the text `"NaN"`, `"Infinity"` or `"-Infinity"`, where the answer was not valid JSON; the key of a map is always a text.
+- Very large rows no longer take the memory of the process: they are read and cut one by one, and at most two large pages are read at once.
+- Every exchange with Trino has a total duration, whatever Trino or a proxy sends, a long `Retry-After` included. A cancel that Trino refuses no longer holds the call.
+- A standard error that nobody reads no longer stops the server: a thread of its own writes the lines, and up to 8 MiB of them wait.
+- A read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` in all and stops at 1 MiB. An identity provider that sent its answer byte by byte held the only read without end, and new keys were never read again.
+- Valid tokens that arrive together at a start or at a key rotation wait for the read of the JWKS under way. All but one could be refused 401.
+- A malformed entry of the JWKS, such as a `kid` that is not a text, is ignored. It made the server reject every key.
+- A token exchange lasts `TRINO_REQUEST_TIMEOUT_SECONDS` in all, with an answer of 1 MiB at most. Calls that arrive together with the same token share one exchange.
+- A user name with characters outside ISO-8859-1 is refused with a clear `permission` error in `jwt` and `impersonation` modes, before anything is sent. It failed with a codec error.
+- A client at rest (an open event stream, an unfinished request body) no longer holds a stopping server for the whole shutdown timeout.
+- A second SIGTERM, or Ctrl+C, stops at once as documented: the calls in flight are cancelled in Trino and answered with an error, and the process ends within 5 seconds, its `server_stop` line written.
+- Over stdio, SIGTERM cancels the calls in flight in Trino, and Ctrl+C stops the server.
+- A health port already in use refuses the start (exit code 3), instead of serving without `/health` and `/metrics`.
+- Without a session, `GET /mcp` is answered 405 as documented, instead of opening a stream that never carries anything.
+
 ## [0.10.0] - 2026-12-10
 
 ### Added
