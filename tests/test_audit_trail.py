@@ -1005,7 +1005,9 @@ def test_check_says_how_the_audit_is_written(monkeypatch, capsys):
     entry.check_config(core_config(log_format="json", trusted_proxies="10.0.0.0/8, 192.0.2.1"))
     out = capsys.readouterr().out
     assert (
-        "refusals audited; log lines JSON (MCP_LOG_FORMAT=json) at info, the MCP SDK's at "
+        "refusals audited, 600 a minute for one reason and caller, the others counted; a call "
+        "is served even when its line cannot be written; log lines JSON "
+        "(MCP_LOG_FORMAT=json) at info, the MCP SDK's at "
         "warning, the audit's at every level; client address from " in out
     )
     assert "X-Forwarded-For behind 10.0.0.0/8,192.0.2.1/32" in out

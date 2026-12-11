@@ -12,6 +12,7 @@ message is Trino's, whole; the kind is what an agent can act on:
   ``busy`` when the server or a tool already runs as many calls as it may, and
   ``rate_limited`` when the caller or its application made more calls than the server's
   rate allows (``retry_after_seconds`` says when one more passes): try again later;
+  ``audit_unavailable`` when ``MCP_AUDIT_REQUIRED=true`` and the audit cannot be written;
 * an engine that could not answer (internal error, connection lost) is ``unavailable``,
   which says nothing about the statement: it is neither valid nor invalid.
 
@@ -31,6 +32,7 @@ READ_ONLY = "read_only"
 TIME_BUDGET = "time_budget"
 BUSY = "busy"
 RATE_LIMITED = "rate_limited"
+AUDIT_UNAVAILABLE = "audit_unavailable"
 UNAVAILABLE = "unavailable"
 OTHER = "other"
 PERMISSION = "permission"

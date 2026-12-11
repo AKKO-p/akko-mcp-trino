@@ -184,7 +184,17 @@ class Metrics:
         )
         self.audit_write_failures = Counter(
             "mcp_trino_audit_write_failures_total",
-            "Audit lines the server failed to write to stderr",
+            "Audit lines whose first write to stderr failed (tried again until written)",
+            registry=self.registry,
+        )
+        self.audit_lines_dropped = Counter(
+            "mcp_trino_audit_lines_dropped_total",
+            "Audit lines lost because stderr was not read and the queue of lines was full",
+            registry=self.registry,
+        )
+        self.audit_stalled = Gauge(
+            "mcp_trino_audit_stalled",
+            "1 while the audit cannot be written to stderr (a write fails or waits), else 0",
             registry=self.registry,
         )
         self.build_info = Gauge(
@@ -213,7 +223,14 @@ class Metrics:
         if event not in AUDIT_EVENTS:
             return
         self.audit_lines.labels(event=event).inc()
-        tool = line.get("tool")
+        self._called(line)
+
+    def held(self, line: Mapping[str, Any]) -> None:
+        """Count the tool call of a refusal the audit counts without writing its line."""
+        self._called(line)
+
+    def _called(self, line: Mapping[str, Any]) -> None:
+        event, tool = line.get("event"), line.get("tool")
         if event not in (TOOL_CALL, REFUSED) or not tool:
             return
         label = tool if tool in self._tools else OTHER_TOOL

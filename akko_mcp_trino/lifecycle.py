@@ -136,6 +136,7 @@ def start_fields(config: Config, tools: Iterable[str]) -> dict[str, Any]:
         "trino_client": _version_of("trino"),
         "identity_mode": config.trino_identity_mode,
         "auth_required": config.auth_required,
+        "audit_required": config.audit_required,
         "trusted_proxies": _proxies(config.trusted_proxies),
         "extensions": extension_names(config.extensions),
         "tools": list(tools),

@@ -41,9 +41,10 @@ from .context import ContextProvider, ContextSetup
 from .context.loading import close_providers, load_providers
 from .execution import CallGate
 from .extensions import Extension, extension_names, load_extensions
-from .health import build_health_app
+from .health import LoopWatch, build_health_app
 from .lifecycle import STOP_ERROR, STOP_SIGNAL, start_fields, stop_reason
-from .logs import configure_logging
+from .log_writer import AuditGuard, LineWriter
+from .logs import configure_logging, uvicorn_log_config
 from .metrics import Metrics
 from .otel import DROPPED_NOTICE
 from .parse_pool import close_all as close_parse_pools
@@ -194,7 +195,20 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         ),
         f"audit: line version {AUDIT_VERSION}, numbered (instance, seq), at most "
         f"{MAX_LINE_BYTES} bytes; up to {config.audit_max_names} names a list, the rest "
-        "counted; refusals audited; log lines "
+        "counted; refusals audited, "
+        + (
+            f"{config.audit_refusals_per_minute} a minute for one reason and caller, the others "
+            "counted"
+            if config.audit_refusals_per_minute
+            else "each of them"
+        )
+        + "; "
+        + (
+            "no call served unless its line is written (MCP_AUDIT_REQUIRED=true)"
+            if config.audit_required
+            else "a call is served even when its line cannot be written"
+        )
+        + "; log lines "
         + ("JSON (MCP_LOG_FORMAT=json)" if config.log_format == "json" else config.log_format)
         + f" at {config.log_level.lower()}, the MCP SDK's at {config.sdk_log_level.lower()}"
         + (
@@ -266,11 +280,17 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         sys.exit(check_config(Config.from_env(), strict=args.strict))
     config = Config.from_env()
     metrics = Metrics()
+    writer = LineWriter(
+        sys.stderr,
+        on_dropped=metrics.audit_lines_dropped.inc,
+        on_failure=metrics.audit_write_failures.inc,
+    )
+    metrics.audit_stalled.set_function(writer.stalled)
     configure_logging(
         "json" if config.log_format == "json" else "text",
         _level(config.log_level, logging.INFO),
         sdk_level=_level(config.sdk_log_level, logging.WARNING),
-        on_audit_failure=metrics.audit_write_failures.inc,
+        writer=writer,
     )
     log = logging.getLogger(__name__)
     if OTEL_DROPPED:
@@ -278,7 +298,11 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
 
     extensions = load_extensions(config, os.environ)
     providers = load_providers(config, os.environ)
-    audit = LoggingAudit(transport=config.transport, metrics=metrics)
+    audit = LoggingAudit(
+        transport=config.transport,
+        metrics=metrics,
+        refusals_per_minute=config.audit_refusals_per_minute,
+    )
     if not spans.problems(config):  # a problem stops build_server below, which says it
         spans.start(config)
 
@@ -300,7 +324,8 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
             setup.close()
 
     # One gate for every tool call: its cancel_all is what a stop over HTTP calls.
-    gate = CallGate.from_config(config, metrics)
+    guard = AuditGuard(writer) if config.audit_required else None
+    gate = CallGate.from_config(config, metrics, guard)
     exposed: list[str] = []
     mcp, client = build_server(
         config,
@@ -328,6 +353,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
             close_context()
             if started:
                 sys.exit(0)
+            writer.close()  # the signal ends the process without another chance to write
             signal.signal(signal.SIGTERM, signal.SIG_DFL)
             os.kill(os.getpid(), signal.SIGTERM)
 
@@ -340,6 +366,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
     def on_shutdown() -> None:
         audit.stop(STOP_SIGNAL if drain.signalled else STOP_ERROR)
         close_context()
+        writer.close()  # uvicorn lets the signal end the process once the app is down
 
     metrics.known_tools(exposed)
     metrics.built(__version__, config.trino_identity_mode, config.transport)
@@ -350,7 +377,17 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         for warning in config.warnings():
             log.warning(warning)
         _serve(
-            config, mcp, client, auth_provider, extensions, metrics, audit, on_shutdown, gate, drain
+            config,
+            mcp,
+            client,
+            auth_provider,
+            extensions,
+            metrics,
+            audit,
+            on_shutdown,
+            gate,
+            drain,
+            writer,
         )
     except BaseException as exc:
         ended = exc
@@ -359,6 +396,7 @@ def main() -> None:  # pragma: no cover - process glue, proven by running it
         audit.stop(stop_reason(config.transport, ended))
         close_context()
         spans.stop()
+        writer.close()
 
 
 def _serve(  # pragma: no cover - process glue, proven by running it
@@ -372,12 +410,22 @@ def _serve(  # pragma: no cover - process glue, proven by running it
     on_shutdown: Callable[[], None],
     gate: CallGate,
     drain: Drain,
+    writer: LineWriter,
 ) -> None:
     """Serve on the configured transport until the server stops; over HTTP, a stop cancels
     the Trino queries of the calls still running through ``gate``."""
     log = logging.getLogger(__name__)
-    # In JSON, uvicorn's own lines go through the root handler too, in the same format.
-    log_config: Any = None if config.log_format == "json" else uvicorn.config.LOGGING_CONFIG
+    log_config = uvicorn_log_config(config.log_format, writer)
+    watch = LoopWatch()
+
+    def pulse() -> None:
+        watch.beat()
+        audit.tick()
+
+    def stopped() -> None:
+        watch.end()
+        on_shutdown()
+
     log.info(
         "tools exposed: %s%s",
         ",".join(config.exposed_tools()),
@@ -407,6 +455,8 @@ def _serve(  # pragma: no cover - process glue, proven by running it
                 metrics=metrics,
                 timeout=config.ready_timeout_seconds,
                 cache_seconds=config.ready_cache_seconds,
+                watch=watch,
+                audit_blocked=gate.guard.blocked if gate.guard is not None else None,
             ),
             host="0.0.0.0",
             port=config.health_port,
@@ -421,10 +471,11 @@ def _serve(  # pragma: no cover - process glue, proven by running it
         mcp,
         auth_provider=auth_provider,
         extensions=extensions,
-        on_shutdown=on_shutdown,
+        on_shutdown=stopped,
         audit=audit,
         metrics=metrics,
         on_stop=lambda: gate.cancel_all(wait=config.trino_request_timeout),
+        pulse=pulse,
     )
     log.info(
         "serving transport=%s port=%d auth=%s strict=%s identity=%s extensions=%s",

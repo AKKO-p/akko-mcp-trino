@@ -69,6 +69,7 @@ CORE_MODULES = {
     "health",
     "identity",
     "lifecycle",
+    "log_writer",
     "logs",
     "metrics",
     "middleware",

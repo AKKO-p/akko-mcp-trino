@@ -327,7 +327,8 @@ def audited(
     returned, at its deadline whatever the tool still waits on. A call the gate refuses
     (``busy``, ``rate_limited``) answers an MCP tool error and leaves a `RefusalEvent`; a
     call whose client stopped waiting has its Trino queries cancelled and its line says
-    ``cancelled``.
+    ``cancelled``. With ``MCP_AUDIT_REQUIRED=true``, an answer whose line cannot be written is
+    replaced by an ``audit_unavailable`` error.
 
     The wrapper is a coroutine function, whatever ``fn``: the SDK awaits it in its event
     loop, and a synchronous ``fn`` runs in a thread of the gate."""
@@ -337,6 +338,15 @@ def audited(
     @functools.wraps(fn)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         runner = gate if gate is not None else default_gate()
+        mark = runner.guard.mark() if runner.guard is not None else 0
+        out = await audited_call(runner, args, kwargs)
+        if isinstance(out, Refusal):
+            return out.result()
+        # The line is recorded: with MCP_AUDIT_REQUIRED=true, it is written before the answer.
+        unaudited = await runner.unaudited(mark)
+        return out if unaudited is None else unaudited.result()
+
+    async def audited_call(runner: CallGate, args: tuple, kwargs: dict[str, Any]) -> Any:
         with _Call(audit, tool, budget_seconds, max_names, identity_mode) as call:
             body: Callable[[], Any]
             if is_async:
@@ -352,7 +362,7 @@ def audited(
             out = await runner.run(call.call, current_principal(), body, is_async)
             if isinstance(out, Refusal):
                 call.refused = out.reason
-                return out.result()
+                return out
             if out is LATE:
                 return call.returned(None)
             return out

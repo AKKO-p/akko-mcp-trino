@@ -48,7 +48,8 @@ from mcp.types import CallToolResult, TextContent
 
 from .audit import ToolCall
 from .config import DEFAULT_MAX_CONCURRENT_CALLS, Config
-from .errors import BUSY, RATE_LIMITED
+from .errors import AUDIT_UNAVAILABLE, BUSY, RATE_LIMITED
+from .log_writer import AuditGuard
 from .trino_client import Cancellation
 
 # Past a call's deadline, the time its tool has left to answer its own time_budget error (with
@@ -60,8 +61,9 @@ PRUNE_SECONDS = 60.0
 
 @dataclass(frozen=True)
 class Refusal:
-    """A call refused before its tool ran: ``reason`` (``busy``, ``rate_limited``), what the
-    agent reads, and the seconds until a call would pass, for a rate limit."""
+    """A call refused before its tool ran: ``reason`` (``busy``, ``rate_limited``,
+    ``audit_unavailable``), what the agent reads, and the seconds until a call would pass, for a
+    rate limit."""
 
     reason: str
     message: str
@@ -76,6 +78,14 @@ class Refusal:
             body["retry_after_seconds"] = math.ceil(self.retry_after)
         text = json.dumps(body, separators=(",", ":"))
         return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+
+
+# A call refused, or whose answer is withheld, with MCP_AUDIT_REQUIRED=true.
+UNAUDITED = Refusal(
+    AUDIT_UNAVAILABLE,
+    "this server cannot write its audit, and serves no data without it",
+    "Try again later, and tell the server's operator: its log output is not being read.",
+)
 
 
 class _Late:
@@ -159,10 +169,13 @@ class CallGate:
         metrics: Any = None,
         clock: Callable[[], float] = time.monotonic,
         grace_seconds: float = GRACE_SECONDS,
+        guard: Optional[AuditGuard] = None,
     ) -> None:
         """``max_concurrent`` calls at once; the caller's and the client's rate limits;
         ``fallback_caller``, the bucket of a call without a verified caller (``TRINO_USER``
-        in the ``service`` mode); ``metrics`` count the refusals and the calls in flight."""
+        in the ``service`` mode); ``metrics`` count the refusals and the calls in flight;
+        ``guard``, when given, refuses every call while the audit cannot be written."""
+        self.guard = guard
         self._max = max_concurrent
         self._callers = TokenBuckets(caller_per_minute, caller_burst, clock)
         self._clients = TokenBuckets(client_per_minute, client_burst, clock)
@@ -178,8 +191,11 @@ class CallGate:
         )
 
     @classmethod
-    def from_config(cls, config: Config, metrics: Any = None) -> "CallGate":
-        """The gate ``config`` sets: ``MCP_MAX_CONCURRENT_CALLS`` and ``MCP_RATE_LIMIT_*``."""
+    def from_config(
+        cls, config: Config, metrics: Any = None, guard: Optional[AuditGuard] = None
+    ) -> "CallGate":
+        """The gate ``config`` sets: ``MCP_MAX_CONCURRENT_CALLS`` and ``MCP_RATE_LIMIT_*``;
+        ``guard`` for ``MCP_AUDIT_REQUIRED``."""
         return cls(
             config.max_concurrent_calls,
             caller_per_minute=config.rate_limit_caller_per_minute,
@@ -188,7 +204,20 @@ class CallGate:
             client_burst=config.rate_limit_client_burst,
             fallback_caller=config.trino_user if config.trino_identity_mode == "service" else "",
             metrics=metrics,
+            guard=guard,
         )
+
+    async def unaudited(self, mark: int) -> Optional[Refusal]:
+        """The refusal that replaces an answer whose audit line is not written; None when it
+        is, or when no guard asks for it."""
+        if self.guard is None or await self.guard.confirmed(mark):
+            return None
+        self._refused(UNAUDITED)
+        return UNAUDITED
+
+    def _refused(self, refusal: Refusal) -> None:
+        if self._metrics is not None:
+            self._metrics.refusals.labels(reason=refusal.reason).inc()
 
     @property
     def running(self) -> int:
@@ -197,6 +226,8 @@ class CallGate:
 
     def _admit(self, principal: Any) -> Optional[Refusal]:
         """Take a slot and a call from each bucket, or say why not, taking nothing."""
+        if self.guard is not None and self.guard.blocked():
+            return UNAUDITED
         caller = getattr(principal, "subject", "") or self._fallback
         client = getattr(principal, "client_id", "") or ""
         with self._lock:
@@ -263,8 +294,7 @@ class CallGate:
         client left) cancels the call's queries and goes on."""
         refusal = self._admit(principal)
         if refusal is not None:
-            if self._metrics is not None:
-                self._metrics.refusals.labels(reason=refusal.reason).inc()
+            self._refused(refusal)
             return refusal
         call.cancellation = Cancellation()
         context = contextvars.copy_context()

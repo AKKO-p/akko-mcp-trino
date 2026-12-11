@@ -266,7 +266,7 @@ def test_an_unlisted_catalog_is_not_mapped(tmp_path):
 
 def test_check_lines_name_the_file_and_the_sets_never_the_content(tmp_path):
     provider = _provider(tmp_path, MCP_CONTEXT_FILE_SERVE_OWNER="true")
-    text = "\n".join(provider.check_lines())
+    text = "\n".join(provider.check_lines()).replace(str(tmp_path), "")
     assert "file:" in text and "ctx.json" in text
     assert "glossaries: sales" in text and "classifications: visibility" in text
     assert "properties: policy" in text and "owner: served" in text

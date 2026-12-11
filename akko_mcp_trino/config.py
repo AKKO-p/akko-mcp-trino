@@ -15,7 +15,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .audit import DEFAULT_AUDIT_MAX_NAMES
+from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_AUDIT_REFUSALS_PER_MINUTE
 from .parse_pool import DEFAULT_PARSE_SECONDS, DEFAULT_PARSE_WORKERS
 from .sql_guard import governed_catalog, parse_extra_reads, validate_identifier
 
@@ -432,6 +432,12 @@ class Config:
     # The names each list of a call's audit record keeps (its tables, the tables whose
     # description it served); the others are counted, once each, never written.
     audit_max_names: int = DEFAULT_AUDIT_MAX_NAMES
+    # The refused lines of one reason and caller written a minute; one line counts the others.
+    # 0 writes each of them.
+    audit_refusals_per_minute: int = DEFAULT_AUDIT_REFUSALS_PER_MINUTE
+    # Whether a tool call is refused while the audit cannot be written, and an answer withheld
+    # until its audit line is.
+    audit_required: bool = False
     # The log lines: `text`, Python's `LEVEL:logger:message` (the default in 0.8), or
     # `json`, one JSON object a line with `ts`, `level` and `logger`, the audit's fields
     # at the top level. An audit line says when it was written (`ts`) in both.
@@ -707,6 +713,11 @@ class Config:
             found.append(
                 f"MCP_AUDIT_MAX_NAMES={self.audit_max_names}: an audit line keeps 1 to "
                 f"{MAX_AUDIT_MAX_NAMES} names a list"
+            )
+        if self.audit_refusals_per_minute < 0:
+            found.append(
+                f"MCP_AUDIT_REFUSALS_PER_MINUTE={self.audit_refusals_per_minute}: the refused "
+                "lines of one reason written a minute, 0 (every one) or more"
             )
         if not 1 <= self.describe_max_columns <= MAX_DESCRIBE_MAX_COLUMNS:
             found.append(
@@ -1169,6 +1180,14 @@ class Config:
             ),
             audit_max_names=int(
                 os.environ.get("MCP_AUDIT_MAX_NAMES", str(DEFAULT_AUDIT_MAX_NAMES))
+            ),
+            audit_refusals_per_minute=int(
+                os.environ.get(
+                    "MCP_AUDIT_REFUSALS_PER_MINUTE", str(DEFAULT_AUDIT_REFUSALS_PER_MINUTE)
+                )
+            ),
+            audit_required=read_flag(
+                "MCP_AUDIT_REQUIRED", os.environ.get("MCP_AUDIT_REQUIRED"), False, invalid
             ),
             log_format=os.environ.get("MCP_LOG_FORMAT", "text").strip().lower(),
             log_level=os.environ.get("MCP_LOG_LEVEL", "INFO").strip().upper(),

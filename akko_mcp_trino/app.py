@@ -50,6 +50,9 @@ _DISCOVERY = frozenset(
     }
 )
 
+# Between two pulses of the event loop that serves the tools.
+PULSE_SECONDS = 1.0
+
 _CallNext = Callable[[Any], Awaitable[Any]]
 
 
@@ -123,6 +126,7 @@ def build_asgi_app(
     audit: Any = None,
     metrics: Any = None,
     on_stop: Callable[[], None] | None = None,
+    pulse: Callable[[], None] | None = None,
 ) -> Any:
     """Return the transport app for ``config.transport`` with the guard mounted.
 
@@ -136,6 +140,9 @@ def build_asgi_app(
     shutdown starts, before the transport stops, in a worker thread: it cancels the Trino
     queries of the calls still running (`CallGate.cancel_all`), whose threads the
     transport waits for as it stops.
+
+    ``pulse``, when given, runs in the app's event loop every second while the app serves:
+    it says that the loop still runs, and writes what is due by the minute.
 
     Over streamable HTTP, ``MCP_STATELESS_HTTP`` (true by default) serves each request on
     its own, without a session: any replica answers any request, whatever the revision of
@@ -165,6 +172,8 @@ def build_asgi_app(
         )
     if on_shutdown is not None or on_stop is not None:
         _close_after(app, on_shutdown, on_stop)
+    if pulse is not None:
+        _beat(app, pulse)
     for ext in extensions:
         routes = ext.routes()
         if routes:
@@ -182,6 +191,27 @@ def build_asgi_app(
         trusted_proxies=proxy_networks(config.trusted_proxies),
     )
     return app
+
+
+def _beat(app: Any, pulse: Callable[[], None]) -> None:
+    """Run ``pulse`` every ``PULSE_SECONDS`` in the event loop, as long as the app lives."""
+    inner = app.router.lifespan_context
+
+    async def beating() -> None:
+        while True:
+            pulse()
+            await asyncio.sleep(PULSE_SECONDS)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(target: Any) -> Any:
+        task = asyncio.create_task(beating())
+        try:
+            async with inner(target) as state:
+                yield state
+        finally:
+            task.cancel()
+
+    app.router.lifespan_context = lifespan
 
 
 def _close_after(

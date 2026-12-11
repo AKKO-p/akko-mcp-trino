@@ -1,5 +1,10 @@
 """Kubernetes health endpoints: /health (process liveness) and /ready (Trino reachable).
 
+/health says whether the server still serves: it answers on a port and an event loop of its
+own, so it watches the loop the tools are served by (`LoopWatch`), which beats every second,
+and answers 503 once that loop has not beaten for ``STALL_SECONDS``. Kubernetes then restarts
+a pod that would otherwise stay up and answer nobody.
+
 /health deliberately does NOT probe Trino: a liveness check that depends on a
 downstream would restart every pod the moment Trino hiccups, turning a partial
 outage into a total one. /ready checks Trino the way the identity mode can (a bounded
@@ -43,6 +48,9 @@ from .trino_client import TrinoClient, TrinoNotReady
 log = logging.getLogger(__name__)
 
 READY = "ready"
+# How long the event loop of the tools may go without a beat before /health answers 503.
+STALL_SECONDS = 30.0
+AUDIT_UNAVAILABLE = "audit_unavailable"
 # Every code a failed /ready may answer, and the label of the probes' counter.
 READINESS_CODES = (
     "trino_starting",
@@ -56,6 +64,7 @@ READINESS_CODES = (
     "trino_unreachable",
     "identity_refused",
     "trino_error",
+    AUDIT_UNAVAILABLE,
 )
 _HTTP_STATUS = re.compile(r"error (\d{3})")
 _DENIED = frozenset({"PERMISSION_DENIED", "ACCESS_DENIED"})
@@ -118,6 +127,31 @@ def readiness_code(exc: BaseException) -> str:
     ):
         return "trino_unreachable"
     return "trino_error"
+
+
+class LoopWatch:
+    """Whether the event loop that serves the tools still runs. It beats once a second from its
+    start to its end; before the one and after the other, nothing is asked of it."""
+
+    def __init__(
+        self, stall_seconds: float = STALL_SECONDS, clock: Callable[[], float] = time.monotonic
+    ) -> None:
+        """No beat yet; the loop is stalled ``stall_seconds`` after its last one."""
+        self._stall, self._clock = stall_seconds, clock
+        self._last: Optional[float] = None
+
+    def beat(self) -> None:
+        """The loop runs now."""
+        self._last = self._clock()
+
+    def end(self) -> None:
+        """The loop stops serving: nothing more is expected of it."""
+        self._last = None
+
+    def stalled(self) -> bool:
+        """Whether the loop has not beaten for too long."""
+        last = self._last
+        return last is not None and self._clock() - last > self._stall
 
 
 class ReadinessProbe:
@@ -185,8 +219,12 @@ def build_health_app(
     *,
     timeout: float = DEFAULT_READY_TIMEOUT_SECONDS,
     cache_seconds: float = DEFAULT_READY_CACHE_SECONDS,
+    watch: Optional[LoopWatch] = None,
+    audit_blocked: Optional[Callable[[], bool]] = None,
 ) -> Starlette:
-    """The health app: ``/health`` never touches Trino, ``/ready`` checks Trino
+    """The health app: ``/health`` never touches Trino and answers 503 when ``watch`` says the
+    loop of the tools is stalled; ``/ready`` answers 503 ``audit_unavailable`` while
+    ``audit_blocked`` says so (given with ``MCP_AUDIT_REQUIRED=true`` only); ``/ready`` checks Trino
     (``TrinoClient.ping``, by a `ReadinessProbe` of ``timeout`` and ``cache_seconds``) and
     answers a code when it is not ready, ``/metrics`` when metrics are given.
     """
@@ -198,17 +236,24 @@ def build_health_app(
             metrics.ready_checks.labels(result=result).inc()
         if result == last[0]:
             return
-        if exc is not None:
+        if result == AUDIT_UNAVAILABLE:
+            log.error("not ready: the audit cannot be written (MCP_AUDIT_REQUIRED=true)")
+        elif exc is not None:
             log.warning("not ready: %s (%s: %s)", result, type(exc).__name__, exc)
         else:
             log.info("ready again after %s", last[0])
         last[0] = result
 
     async def health(_request):
+        if watch is not None and watch.stalled():
+            return JSONResponse({"status": "error", "reason": "stalled"}, status_code=503)
         return JSONResponse({"status": "ok"})
 
     async def ready(_request):
-        code, exc = await probe.check()
+        if audit_blocked is not None and audit_blocked():
+            code, exc = AUDIT_UNAVAILABLE, None
+        else:
+            code, exc = await probe.check()
         observe(code, exc)
         if code != READY:
             return JSONResponse({"status": "error", "reason": code}, status_code=503)
