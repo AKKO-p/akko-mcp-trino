@@ -272,6 +272,15 @@ def test_a_value_that_cannot_be_read_says_what_to_do(value):
     assert explain_error(out)["kind"] == "invalid_argument" and "leave its column out" in str(out)
 
 
+def test_the_trino_client_reads_with_the_standard_library_never_orjson():
+    assert tc.trino.client.json is tc._TrinoJson
+    page = {"columns": [VARCHAR], "data": [[{"😀 key": 1.5, "nextUri": "x"}]]}
+    out, _ = asked(Coordinator([page]))
+    assert out["rows"] == [[{"😀 key": 1.5, "nextUri": "x"}]], "a valid pair of halves is read"
+    with pytest.raises(json.JSONDecodeError, match="nested too deeply"):
+        tc._TrinoJson.loads("[" * 100_000 + "]" * 100_000)
+
+
 def test_an_error_of_trino_sends_no_cancel():
     error = {"errorName": "SYNTAX_ERROR", "errorType": "USER_ERROR", "message": "no"}
     failed = Coordinator([{"error": error}])

@@ -90,6 +90,38 @@ from .trino_call import call_headers, call_tags, commented
 from .trino_session import CANCEL_PAUSES, CancelFailed, Stopped, TrinoSession
 from .values import row_decoder
 
+
+class _TrinoJson:
+    """The JSON reader of the Trino client: the standard library's, never orjson.
+
+    The Trino client reads every answer with orjson when it is installed, and it is a dependency
+    of the client. orjson's reader keeps the keys it has read in a cache of the process, found by
+    a hash it does not check: a key that a table's data chose (the key of a map) can take the
+    place of another key in a later answer, another caller's included (CVE-2026-111182, not fixed
+    in orjson 3.13.0). The standard reader keeps nothing between two answers. What orjson
+    refused is still refused: a text that is not valid Unicode, a value nested too deeply."""
+
+    JSONDecodeError = json.JSONDecodeError
+
+    @staticmethod
+    def loads(text: Any) -> Any:
+        """The value of ``text``, as orjson reads it."""
+        try:
+            value = json.loads(text)
+        except RecursionError:
+            raise json.JSONDecodeError("a value is nested too deeply", "", 0) from None
+        if _SURROGATE.search(text):
+            try:
+                json.dumps(value, ensure_ascii=False).encode()
+            except UnicodeEncodeError:
+                raise json.JSONDecodeError("a text is not valid Unicode", "", 0) from None
+        return value
+
+
+# An escaped half of a UTF-16 pair: only then may a text be one Python cannot write as UTF-8.
+_SURROGATE = re.compile(r"\\[uU][dD][89a-fA-F]")
+trino.client.json = _TrinoJson  # type: ignore[assignment]
+
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .extensions import Extension
 
@@ -939,11 +971,13 @@ class TrinoClient:
                 exc, (trino.exceptions.TrinoQueryError, TimeoutError, QueryCancelled)
             ):
                 _finish(cursor)  # what failed is the reading: Trino may still run the query
-            if isinstance(exc, json.JSONDecodeError):
+            # A value nested past what Python reads, or past what this server walks.
+            if isinstance(exc, (json.JSONDecodeError, RecursionError)):
+                why = exc.msg if isinstance(exc, json.JSONDecodeError) else "nested too deeply"
                 raise ValueError(
                     "Trino's answer holds a value this server cannot read (a text that is not "
                     "valid Unicode, or a value nested too deeply): leave its column out, or ask "
-                    f"for a part of it. {exc.msg}"
+                    f"for a part of it. {why}"
                 ) from exc
             raise
         finally:

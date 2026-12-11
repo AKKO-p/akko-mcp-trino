@@ -26,6 +26,7 @@ All notable changes to this project are documented here. The format follows
 - Helm chart 0.4.2 (`appVersion` 0.10.1): a value for each new setting (`limits.*`, `server.*`), each empty, so that the server's default applies.
 
 ### Security
+- The Trino client reads Trino's answers with the standard library, never with orjson, which it installs: orjson's reader keeps the keys it reads in a cache of the process without checking them, so that a key chosen by a table's data could take the place of another in a later answer, another caller's included (CVE-2026-111182, unfixed in orjson 3.13.0). Its three other advisories concern code the server does not reach.
 - An MCP session (`sse`, or `MCP_STATELESS_HTTP=false`) is served only to the caller and application that opened it. Any other valid token that named its id could use it, cancel its calls or end it. A renewed token of the same caller keeps the session.
 - With https set for Trino, a next page offered over http is refused: the query and its credentials no longer follow it.
 
