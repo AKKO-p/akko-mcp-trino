@@ -39,7 +39,7 @@ TARGET_PAGE = "1MB"
 # The most bytes of one page, decompressed (``TRINO_MAX_PAGE_BYTES``).
 DEFAULT_MAX_PAGE_BYTES = 32 * 1024 * 1024
 # Past this size, a page is one of the few the process reads at once.
-BIG_PAGE_BYTES = 4 * 1024 * 1024
+BIG_PAGE_BYTES = 2 * 1024 * 1024
 BIG_QUERIES = 2
 RETRY_AFTER_SECONDS = 10.0
 # How long one cancel is waited for (``TRINO_CANCEL_TIMEOUT_SECONDS``): a call may wait for it.

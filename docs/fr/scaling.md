@@ -60,14 +60,19 @@ Ordres de grandeur, avec le SDK officiel comme client, Trino sur un CPU :
 | appels qui n'atteignent jamais Trino (une écriture refusée), un réplica d'un CPU | environ 375 appels/s, p95 sous 130 ms à 32 clients |
 | la même chose, deux et trois réplicas | 450 à 600 appels/s, limités par l'unique client de charge |
 | mémoire d'un réplica | 70 à 135 Mio au repos et en charge |
-| réponses à très grosses cellules (environ 1,4 Mo par ligne) en même temps | un réplica de 512 Mio en a tenu 4 et a été tué par manque de mémoire à 8 ; un réplica de 768 Mio en a tenu 12 |
+| 32 appels à la fois sur un réplica de 768 Mio (la limite de la chart), Trino 484, Linux | lignes de 1 Mo : 350 Mio au pic ; petites lignes (une table de faits) : 530 Mio ; lignes de 10 000 entiers dans un tableau : 340 Mio ; lignes de 9 tableaux de ce genre : tué par manque de mémoire |
+| 8 appels à la fois, lignes de 8 Mo | 265 Mio au pic |
 | appels avec une requête Trino légère | environ 10 appels/s, Trino à son unique CPU pendant que le serveur restait sous 0,2 CPU |
 
 Le serveur est rarement le goulot : c'est Trino. Dimensionnez d'abord les réplicas pour la
 disponibilité (deux au moins, pour qu'un réponde pendant que l'autre redémarre), puis pour la
 concurrence : un réplica exécute `MCP_MAX_CONCURRENT_CALLS` appels de tool à la fois (32 par
 défaut) et répond `busy` au-delà, donc gardez `réplicas ≥ appels simultanés en pointe /
-MCP_MAX_CONCURRENT_CALLS`, avec une marge. Dimensionnez ensuite Trino et
+MCP_MAX_CONCURRENT_CALLS`, avec une marge. La mémoire d'un appel suit une page de la réponse de
+Trino une fois lue, plusieurs fois sa taille : là où des agents lisent côte à côte de larges
+tableaux ou maps, montez la limite de mémoire à 1 Gio ou baissez `MCP_MAX_CONCURRENT_CALLS`. Les
+images posent `MALLOC_ARENA_MAX=2` ; posez-le aussi quand le serveur tourne hors d'elles sous
+Linux, sinon les mêmes appels prennent environ deux fois plus de mémoire. Dimensionnez ensuite Trino et
 ses groupes de ressources, là où se règle la vraie capacité (voir
 [Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)).
 

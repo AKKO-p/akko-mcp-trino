@@ -313,9 +313,8 @@ extraEnvFrom: []
 extraVolumes: []
 extraVolumeMounts: []
 
-# Measured: about 70 to 135Mi at rest and under load; answers of very wide cells (about 1.4 MB
-# a row) take memory while they are read: a 512Mi pod held 4 at once and was OOM-killed by 8,
-# a 768Mi pod held 12. One CPU serves about 375 calls/s that never reach Trino. A limit reserves
+# Measured: about 70 to 135Mi at rest; 32 calls at once took 350Mi for rows of 1 MB and 530Mi
+# for small rows; rows of wide arrays of numbers, 32 at once, need 1Gi (docs/en/scaling.md). One CPU serves about 375 calls/s that never reach Trino. A limit reserves
 # nothing; the requests do. For production, 250m/384Mi requested (ci/production-values.yaml).
 resources:
   requests:

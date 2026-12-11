@@ -31,7 +31,7 @@ All notable changes to this project are documented here. The format follows
 
 ### Fixed
 - Values: a timestamp or a time keeps every digit Trino sent, up to the picosecond; a year past 9999 or before 1 is written as Trino writes it; a number that is not finite is the text `"NaN"`, `"Infinity"` or `"-Infinity"`, where the answer was not valid JSON; the key of a map is always a text.
-- Very large rows no longer take the memory of the process: they are read and cut one by one, and at most two large pages are read at once.
+- Very large rows no longer take the memory of the process: they are read and cut one by one, and at most two pages larger than 2 MB are read at once. The images set `MALLOC_ARENA_MAX=2`: on Linux, 32 calls at once read rows of 1 MB in 350 MiB, where they were OOM-killed at 768 MiB.
 - Every exchange with Trino has a total duration, whatever Trino or a proxy sends, a long `Retry-After` included. A cancel that Trino refuses no longer holds the call.
 - A standard error that nobody reads no longer stops the server: a thread of its own writes the lines, and up to 8 MiB of them wait.
 - A read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` in all and stops at 1 MiB. An identity provider that sent its answer byte by byte held the only read without end, and new keys were never read again.

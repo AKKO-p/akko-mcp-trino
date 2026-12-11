@@ -57,13 +57,18 @@ Indicative figures, official SDK as the client, Trino on one CPU:
 | calls that never reach Trino (a write refused), one replica of one CPU | about 375 calls/s, p95 under 130 ms at 32 clients |
 | the same, two and three replicas | 450 to 600 calls/s, limited by the single load client |
 | memory of a replica | 70 to 135 MiB at rest and under load |
-| answers of very wide cells (about 1.4 MB a row) at once | a 512 MiB replica held 4 and was OOM-killed by 8; a 768 MiB replica held 12 |
+| 32 calls at once on a 768 MiB replica (the chart's limit), Trino 484, Linux | rows of 1 MB: 350 MiB at the peak; small rows (a fact table): 530 MiB; rows of 10 000 integers in an array: 340 MiB; rows of 9 such arrays: OOM-killed |
+| 8 calls at once, rows of 8 MB | 265 MiB at the peak |
 | calls with a light Trino query | about 10 calls/s, Trino at its one CPU while the server used under 0.2 CPU |
 
 The server is rarely the bottleneck: Trino is. Size the replicas for availability first (two at
 least, so that one serves while the other restarts), then for concurrency: a replica runs `MCP_MAX_CONCURRENT_CALLS`
 tool calls at once (32 by default) and answers `busy` past them, so keep
-`replicas ≥ calls at once at peak / MCP_MAX_CONCURRENT_CALLS`, with a margin.
+`replicas ≥ calls at once at peak / MCP_MAX_CONCURRENT_CALLS`, with a margin. The memory of a
+call follows one page of Trino's answer once parsed, several times its size: where agents read
+wide arrays or maps side by side, raise the memory limit to 1 GiB or lower
+`MCP_MAX_CONCURRENT_CALLS`. The images set `MALLOC_ARENA_MAX=2`; set it too when the server runs
+outside them on Linux, or the same calls take about twice the memory.
 Then size Trino and its resource groups, which is where the real capacity is set (see
 [Operations](operations.md#scaling-and-resource-groups)).
 
