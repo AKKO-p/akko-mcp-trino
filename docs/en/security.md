@@ -146,13 +146,16 @@ with its issuer, audience and expiry ([Identity](identity.md#token-verification)
 JWKS is the one network call of that check, and a token's `kid` header chooses which key is
 looked up, so the reads are bounded whatever the tokens say:
 
-- A token is verified in a worker thread: a slow or unreachable identity provider never holds
+- A token is verified out of the event loop: a slow or unreachable identity provider never holds
   up the other requests, those without a token included.
-- One read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` at most (5 by default). The keys are
-  kept `MCP_JWKS_CACHE_SECONDS` (300).
+- One read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` at most (5 by default) in all, even when
+  the identity provider sends its answer byte by byte, and stops at 1 MiB. The keys are kept
+  `MCP_JWKS_CACHE_SECONDS` (300). A malformed entry of the JWKS is ignored, the others are kept.
 - The JWKS is read again at most once every `MCP_JWKS_MIN_REFRESH_SECONDS` (30), a failed read
   included. A token naming a key the server does not hold is refused without a read when the
-  last read is more recent than that. One read runs at a time, and nobody waits for it.
+  last read is more recent than that. One read runs at a time: a token whose key the server holds
+  does not wait for it; a token whose key is missing waits for its end, at most 1000 at once, so
+  that tokens which arrive together at a start or at a key rotation are all accepted.
 - A failed read keeps the keys already held: tokens signed with a known key are still
   accepted while the identity provider cannot be reached, and a token signed with a new key is
   accepted once a read succeeds.

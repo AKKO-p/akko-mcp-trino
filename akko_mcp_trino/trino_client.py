@@ -389,6 +389,22 @@ def _verified_caller(cfg: Config, user: Optional[str]) -> str:
     return user
 
 
+def _trino_user(cfg: Config, user: Optional[str]) -> str:
+    """The verified caller as a Trino user. Trino reads a user name as it is in a header, one
+    byte a character (ISO-8859-1), with no way to escape the others: a name that does not fit
+    is refused before anything is sent, never altered into what may be someone else's."""
+    caller = _verified_caller(cfg, user)
+    try:
+        caller.encode("latin-1")
+    except UnicodeEncodeError:
+        raise PermissionError(
+            "the caller's name holds characters a Trino user name cannot carry (outside "
+            "ISO-8859-1): nothing was sent to Trino. Set MCP_JWT_USER_CLAIM to a claim that "
+            "holds the caller's login"
+        ) from None
+    return caller
+
+
 class ServiceIdentity:
     """``service``: every query runs as ``TRINO_USER``, the identity the administrator
     configured; a client certificate or ``TRINO_PASSWORD`` when one is set."""
@@ -486,7 +502,7 @@ class ImpersonationIdentity(ServiceIdentity):
     def connection(self, user: Optional[str]) -> tuple[str, Any]:
         """The verified caller, with the server account's authentication."""
         cfg = self._config
-        return _verified_caller(cfg, user), _server_account(cfg)[1]
+        return _trino_user(cfg, user), _server_account(cfg)[1]
 
     def ping(self, client: "TrinoClient") -> None:
         """A bounded ``SELECT 1`` as the server's own account, impersonating no one."""
@@ -547,7 +563,7 @@ class JwtIdentity:
                 "TRINO_IDENTITY_MODE=jwt and the request carries no verified bearer: "
                 "refusing to fall back to TRINO_USER"
             )
-        caller = _verified_caller(cfg, user)
+        caller = _trino_user(cfg, user)
         return caller, trino.auth.JWTAuthentication(self.trino_token(bearer))
 
     def ping(self, client: "TrinoClient") -> None:

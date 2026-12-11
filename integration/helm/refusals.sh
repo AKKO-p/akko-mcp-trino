@@ -54,9 +54,9 @@ out="$(helm template t "$CHART" -s templates/route.yaml -f values.yaml --set rou
 if ! grep -q '^  path:' <<<"$out" && grep -q 'name: "mcp-tls"' <<<"$out"; then pass "the Route routes every path of the MCP port, certificate from a Secret"
 else fail "the Route: $out"; fi
 renders "the bound on calls at once, the rate limits and /ready reach the server" templates/configmap.yaml \
-  'MCP_MAX_CONCURRENT_CALLS: "16"' 'MCP_RATE_LIMIT_CALLER_PER_MINUTE: "0"' 'MCP_RATE_LIMIT_CLIENT_PER_MINUTE: "120"' \
+  'MCP_MAX_CONCURRENT_CALLS: "16"' 'MCP_MAX_CONCURRENT_CALLS_PER_CALLER: "4"' 'MCP_RATE_LIMIT_CALLER_PER_MINUTE: "0"' 'MCP_RATE_LIMIT_CLIENT_PER_MINUTE: "120"' \
   'MCP_READY_TIMEOUT_SECONDS: "2.5"' -- -f values.yaml \
-  --set limits.maxConcurrentCalls=16,limits.rateLimitCallerPerMinute=0,limits.rateLimitClientPerMinute=120 \
+  --set limits.maxConcurrentCalls=16,limits.maxConcurrentCallsPerCaller=4,limits.rateLimitCallerPerMinute=0,limits.rateLimitClientPerMinute=120 \
   --set-json limits.readyTimeoutSeconds=2.5
 renders "the health port on its own ClusterIP Service" templates/service.yaml \
   'name: t-akko-mcp-trino-health' 'type: ClusterIP' -- -f values.yaml --set service.type=LoadBalancer,service.acknowledgePlainHttp=true

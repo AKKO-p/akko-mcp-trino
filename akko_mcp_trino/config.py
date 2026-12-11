@@ -193,6 +193,9 @@ MAX_PROFILE_MAX_CONCURRENT = 64
 # well above what one Trino coordinator serves at once for one source.
 DEFAULT_MAX_CONCURRENT_CALLS = 32
 MAX_MAX_CONCURRENT_CALLS = 1024
+# How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER); 0, the
+# default, sets no such limit: one caller may then take them all.
+DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER = 0
 # The readiness probe: how long it waits for Trino (under the 5 s the chart gives /ready), and
 # how long its answer is kept, so that frequent probes do not each reach Trino.
 DEFAULT_READY_TIMEOUT_SECONDS = 3.0
@@ -527,6 +530,8 @@ class Config:
     profile_max_concurrent: int = DEFAULT_PROFILE_MAX_CONCURRENT
     # The tool calls this process runs at once; past them a call is refused ``busy`` at once.
     max_concurrent_calls: int = DEFAULT_MAX_CONCURRENT_CALLS
+    # How many of them one caller may run; 0: no limit of its own.
+    max_concurrent_calls_per_caller: int = DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER
     # /ready: the longest it waits for Trino, and how long its answer is kept.
     ready_timeout_seconds: float = DEFAULT_READY_TIMEOUT_SECONDS
     ready_cache_seconds: float = DEFAULT_READY_CACHE_SECONDS
@@ -877,6 +882,12 @@ class Config:
                 f"MCP_MAX_CONCURRENT_CALLS={self.max_concurrent_calls}: the server runs 1 to "
                 f"{MAX_MAX_CONCURRENT_CALLS} tool calls at once"
             )
+        if not 0 <= self.max_concurrent_calls_per_caller <= MAX_MAX_CONCURRENT_CALLS:
+            found.append(
+                f"MCP_MAX_CONCURRENT_CALLS_PER_CALLER={self.max_concurrent_calls_per_caller}: "
+                f"one caller runs at most 1 to {MAX_MAX_CONCURRENT_CALLS} tool calls at once, "
+                "or 0 for no limit of its own"
+            )
         if not self.ready_timeout_seconds > 0:
             found.append(
                 f"MCP_READY_TIMEOUT_SECONDS={self.ready_timeout_seconds:g}: "
@@ -1110,6 +1121,7 @@ class Config:
         invalid: list[str] = []  # filled while the arguments are read, passed last
         jwks_min_refresh = os.environ.get("MCP_JWKS_MIN_REFRESH_SECONDS", "")
         jwks_min_refresh = jwks_min_refresh or str(DEFAULT_JWKS_MIN_REFRESH_SECONDS)
+        per_caller = os.environ.get("MCP_MAX_CONCURRENT_CALLS_PER_CALLER", "")
         caller_rate = os.environ.get("MCP_RATE_LIMIT_CALLER_PER_MINUTE", "")
         client_rate = os.environ.get("MCP_RATE_LIMIT_CLIENT_PER_MINUTE", "")
         return Config(
@@ -1305,6 +1317,9 @@ class Config:
             ),
             max_concurrent_calls=int(
                 os.environ.get("MCP_MAX_CONCURRENT_CALLS", str(DEFAULT_MAX_CONCURRENT_CALLS))
+            ),
+            max_concurrent_calls_per_caller=int(
+                per_caller or DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER
             ),
             ready_timeout_seconds=float(
                 os.environ.get("MCP_READY_TIMEOUT_SECONDS", str(DEFAULT_READY_TIMEOUT_SECONDS))

@@ -67,6 +67,7 @@ CORE_MODULES = {
     "execution",
     "extensions",
     "health",
+    "bounded_http",
     "identity",
     "lifecycle",
     "log_writer",

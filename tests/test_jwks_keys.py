@@ -6,9 +6,11 @@ The last test serves the guard with an identity provider that accepts the connec
 never answers, sends tokens naming unknown keys, and checks that a request without a token is
 still answered at once."""
 
+import asyncio
 import socket
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 import jwt as pyjwt
@@ -169,47 +171,166 @@ def test_a_token_without_a_kid_is_refused_without_a_read():
     assert issuer.reads == 0
 
 
-def test_nobody_waits_for_a_read_under_way():
-    """While one thread reads, another finds the read under way and is answered at once."""
-    started, release = threading.Event(), threading.Event()
+class _Slow:
+    """A JWKS endpoint whose answer waits for ``release``; ``started`` says a read began."""
 
-    def slow():
-        started.set()
-        release.wait(5)
-        return {"keys": [_jwk(_KEY, "k1")]}
+    def __init__(self, *keys):
+        self.keys, self.reads = list(keys), 0
+        self.started, self.release = threading.Event(), threading.Event()
 
-    keys = auth.JwksKeys(slow, cache_seconds=300, min_refresh_seconds=30)
-    reader = threading.Thread(target=keys.get_signing_key_from_jwt, args=(_token("k1"),))
-    reader.start()
-    assert started.wait(5)
-    begin = time.monotonic()
-    with pytest.raises(pyjwt.PyJWKClientError):
+    def __call__(self):
+        self.reads += 1
+        self.started.set()
+        self.release.wait(10)
+        return {"keys": self.keys}
+
+
+def _bearer(token):
+    return {"authorization": f"Bearer {token}"}
+
+
+def test_tokens_that_arrive_together_at_a_cold_start_wait_for_the_one_read():
+    """Thirty valid tokens at once: one was accepted, the others were refused 401."""
+    issuer = _Slow(_jwk(_KEY, "k1"))
+    provider = auth.JwksJwtAuth("unused", _ISS, _AUD, jwks_client=_keys(issuer, _Clock()))
+    token = _bearer(_token("k1"))
+
+    async def scenario():
+        waiting = [asyncio.create_task(provider.check_async(token)) for _ in range(30)]
+        await asyncio.to_thread(issuer.started.wait, 5)
+        waiting[7].cancel()  # a client that leaves takes nothing from the others
+        issuer.release.set()
+        return await asyncio.gather(*waiting, return_exceptions=True)
+
+    verdicts = asyncio.run(scenario())
+    assert isinstance(verdicts.pop(7), asyncio.CancelledError)
+    assert [v.principal.subject for v in verdicts] == ["alice"] * 29
+    assert issuer.reads == 1
+
+
+def test_at_a_rotation_new_tokens_wait_and_known_ones_do_not():
+    """While the read the new key caused goes on, a token of a key held is answered at once,
+    even with a single thread for every verification: waiting takes none."""
+    issuer, clock = _Slow(_jwk(_KEY, "k1")), _Clock()
+    issuer.release.set()
+    provider = auth.JwksJwtAuth("unused", _ISS, _AUD, jwks_client=_keys(issuer, clock))
+    assert provider.verify(_bearer(_token("k1"))) is not None
+    clock.now += 31
+    issuer.release.clear()
+    issuer.started.clear()
+    issuer.keys.append(_jwk(_OTHER, "k2"))
+
+    async def scenario():
+        asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(1))
+        new = _bearer(_token("k2", _OTHER))
+        waiting = [asyncio.create_task(provider.check_async(new)) for _ in range(30)]
+        while not issuer.started.is_set():
+            await asyncio.sleep(0.001)
+        known = await asyncio.wait_for(provider.check_async(_bearer(_token("k1"))), 5)
+        assert not any(task.done() for task in waiting)
+        issuer.release.set()
+        return known, await asyncio.gather(*waiting)
+
+    known, rotated = asyncio.run(scenario())
+    assert known.principal is not None
+    assert all(v.principal is not None for v in rotated)
+    assert issuer.reads == 2
+
+
+def test_the_tokens_that_wait_for_a_read_are_bounded(monkeypatch):
+    monkeypatch.setattr(auth, "MAX_WAITING_FOR_JWKS", 2)
+    issuer = _Slow(_jwk(_KEY, "k1"))
+    provider = auth.JwksJwtAuth("unused", _ISS, _AUD, jwks_client=_keys(issuer, _Clock()))
+    token = _bearer(_token("k1"))
+
+    async def scenario():
+        waiting = [asyncio.create_task(provider.check_async(token)) for _ in range(3)]
+        while not issuer.started.is_set():
+            await asyncio.sleep(0.001)
+        past = await asyncio.wait_for(provider.check_async(token), 5)
+        issuer.release.set()
+        return past, await asyncio.gather(*waiting)
+
+    past, waited = asyncio.run(scenario())
+    assert (past.principal, past.reason) == (None, "jwks_unreachable")
+    assert all(v.principal is not None for v in waited)
+
+
+@pytest.mark.parametrize(
+    ("token", "reason"),
+    [("not-a-jwt", "invalid_token"), (None, "unknown_key"), ("", "")],
+)
+def test_a_token_that_names_no_key_waits_for_nothing(token, reason):
+    if token is None:
+        token = pyjwt.encode({"sub": "a"}, _KEY, algorithm="RS256")
+    issuer = _Issuer(_jwk(_KEY, "k1"))
+    provider = auth.JwksJwtAuth("unused", _ISS, _AUD, jwks_client=_keys(issuer, _Clock()))
+    verdict = asyncio.run(provider.check_async(_bearer(token)))
+    assert (verdict.principal, verdict.reason, issuer.reads) == (None, reason, 0)
+
+
+def test_a_read_past_its_time_has_failed_whatever_it_brings_later():
+    """An identity provider that sends one byte from time to time held the only read for ever:
+    the keys were never read again, and the metric still said the JWKS was up."""
+    issuer, clock, seen = _Slow(_jwk(_KEY, "k1")), _Clock(), []
+    keys = auth.JwksKeys(
+        issuer,
+        cache_seconds=300,
+        min_refresh_seconds=30,
+        timeout_seconds=0.05,
+        on_fetch=seen.append,
+        clock=clock,
+    )
+    with pytest.raises(pyjwt.PyJWKClientConnectionError):
         keys.get_signing_key_from_jwt(_token("k1"))
-    assert time.monotonic() - begin < 0.1
-    release.set()
-    reader.join(5)
+    assert seen == [False]
+    before = {t for t in threading.enumerate() if t.name == "mcp-jwks"}
+    issuer.release.set()
+    for thread in before:
+        thread.join(5)
+    assert keys._keys == {} and seen == [False]
+    clock.now += 30  # the next read is free to run
+    assert keys.get_signing_key_from_jwt(_token("k1")).key_id == "k1"
+    assert seen == [False, True]
+
+
+def test_without_a_thread_to_read_the_read_has_failed(monkeypatch):
+    class _NoThread(threading.Thread):
+        def start(self):
+            raise RuntimeError("can't start new thread")
+
+    issuer, clock = _Issuer(_jwk(_KEY, "k1")), _Clock()
+    keys = _keys(issuer, clock)
+    with monkeypatch.context() as patched:
+        patched.setattr(auth.threading, "Thread", _NoThread)
+        with pytest.raises(pyjwt.PyJWKClientConnectionError):
+            keys.get_signing_key_from_jwt(_token("k1"))
+    clock.now += 30
     assert keys.get_signing_key_from_jwt(_token("k1")).key_id == "k1"
 
 
-def test_a_read_finished_by_another_thread_is_not_repeated():
-    """A thread that takes the lock after another's read does not read again."""
-    issuer = _Issuer(_jwk(_KEY, "k1"))
-    keys = _keys(issuer, _Clock())
-    keys._attempted_at = keys._clock()  # another thread has just read
-    keys._read()
-    assert issuer.reads == 0
+@pytest.mark.parametrize(
+    "broken",
+    [
+        {**_jwk(_OTHER, "k2"), "kid": ["k2"]},
+        {**_jwk(_OTHER, "k2"), "kid": 7},
+        {**_jwk(_OTHER, "k2"), "n": 5},
+        {"kty": "OKP", "crv": "X99", "kid": "z", "x": "AA"},
+        {"kty": "RSA", "kid": "q"},
+        "not an object",
+    ],
+)
+def test_a_malformed_entry_does_not_refuse_the_other_keys(broken):
+    keys = _keys(_Issuer(broken, _jwk(_KEY, "k1")), _Clock())
+    assert keys.get_signing_key_from_jwt(_token("k1")).key_id == "k1"
+    assert set(keys._keys) == {"k1"}
 
 
-def test_a_read_under_way_is_not_joined():
-    """The lock held by another reader: the caller returns without reading or waiting."""
-    issuer = _Issuer(_jwk(_KEY, "k1"))
-    keys = _keys(issuer, _Clock())
-    keys._reading.acquire()
-    try:
-        keys._read()
-    finally:
-        keys._reading.release()
-    assert issuer.reads == 0
+def test_the_jwks_is_read_over_http_or_https_only():
+    with pytest.raises(ValueError, match="MCP_JWKS_URL=file:///etc/keys"):
+        auth.JwksKeys.from_url(
+            "file:///etc/keys", timeout_seconds=1, cache_seconds=300, min_refresh_seconds=30
+        )
 
 
 def test_build_auth_reads_the_jwks_settings_and_reports_each_read():
@@ -231,8 +352,7 @@ def test_build_auth_reads_the_jwks_settings_and_reports_each_read():
     keys = provider._client
     assert isinstance(keys, auth.JwksKeys)
     assert (keys._cache, keys._min_refresh) == (120.0, 15.0)
-    assert keys._fetch.__self__.timeout == 2.0
-    assert keys._fetch.__self__.jwk_set_cache is None  # this class is the cache
+    assert keys._timeout == 2.0 and keys._fetch.args == ("https://idp.example/jwks", 2.0)
     keys._on_fetch(False)
     body = metrics.render()[0].decode()
     assert 'mcp_trino_jwks_fetches_total{result="failed"} 1.0' in body
@@ -245,7 +365,7 @@ def test_a_provider_built_without_a_client_reads_with_the_default_bounds():
     provider = auth.JwksJwtAuth("https://idp.example/jwks", _ISS, _AUD)
     keys = provider._client
     assert (keys._cache, keys._min_refresh) == (300.0, 30.0)
-    assert keys._fetch.__self__.timeout == 5.0
+    assert keys._timeout == 5.0 and keys._fetch.args == ("https://idp.example/jwks", 5.0)
 
 
 def test_a_valid_token_is_verified_end_to_end_through_the_keys():

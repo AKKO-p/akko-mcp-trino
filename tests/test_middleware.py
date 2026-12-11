@@ -3,6 +3,7 @@
 Proves the identity set by the middleware IS visible in the endpoint (the
 BaseHTTPMiddleware separate-task trap is avoided), and the strict mode (401)."""
 
+from mcp.server.auth.middleware.bearer_auth import authorization_context
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Route
@@ -65,6 +66,26 @@ def test_require_auth_passes_when_authenticated():
 def test_contextvar_is_reset_after_request():
     _client(_FakeAuth(Principal(subject="x"))).get("/whoami")
     assert current_subject() is None  # cleared after the request (no leak)
+
+
+def test_the_sdk_is_told_who_asks_never_with_which_token():
+    seen = []
+
+    async def whoami(request):
+        seen.append(request.scope.get("user"))
+        return JSONResponse({})
+
+    for principal in (Principal(subject="alice", client_id="desk"), None):
+        app = Starlette(routes=[Route("/whoami", whoami)])
+        app.add_middleware(AuthIdentityMiddleware, auth_provider=_FakeAuth(principal))
+        TestClient(app).get("/whoami", headers={"Authorization": "Bearer eyJ.raw"})
+    owner, nobody = seen
+    assert authorization_context(owner) == {
+        "client_id": "desk",
+        "issuer": None,
+        "subject": "alice",
+    }
+    assert "eyJ.raw" not in repr(vars(owner)) and nobody is None
 
 
 def test_the_bearer_is_bound_only_once_verified_and_cleared_afterwards():

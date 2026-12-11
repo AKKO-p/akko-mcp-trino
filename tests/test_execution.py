@@ -330,6 +330,63 @@ def test_a_slot_is_held_by_a_thread_until_it_really_ends():
     assert json.loads(asyncio.run(audited(None, lambda: "{}", gate=gate)())) == {}
 
 
+def test_one_caller_past_its_share_is_refused_and_the_others_are_served():
+    """Without a share, one caller may hold every slot of the server."""
+    audit, metrics = InMemoryAudit(), Metrics()
+    config = core_config(max_concurrent_calls=4, max_concurrent_calls_per_caller=2)
+    gate = CallGate.from_config(config, metrics)
+
+    async def scenario():
+        hold = asyncio.Event()
+
+        async def waits() -> str:
+            await hold.wait()
+            return "{}"
+
+        async def quick() -> str:
+            return "{}"
+
+        slow, fast = (audited(audit, tool, gate=gate) for tool in (waits, quick))
+        held = [asyncio.ensure_future(_as("alice", slow)) for _ in range(2)]
+        await asyncio.sleep(0.01)
+        past, other = await _as("alice", fast), await _as("bob", fast)
+        nameless = await fast()  # a call without a verified caller counts as another caller
+        hold.set()
+        return past, other, nameless, await asyncio.gather(*held), await _as("alice", fast)
+
+    past, other, nameless, held, after = asyncio.run(scenario())
+    assert _payload(past) == {
+        "error": "2 of your tool calls already run on this server, the most one caller may run "
+        "at once",
+        "kind": "busy",
+        "hint": "Wait for one of them to end, then call again.",
+    }
+    assert (other, nameless, held, after) == ("{}", "{}", ["{}", "{}"], "{}")
+    (refusal,) = (e for e in audit.events if isinstance(e, RefusalEvent))
+    assert (refusal.reason, refusal.subject, refusal.tool) == ("caller_busy", "alice", "quick")
+    assert _value(metrics, "mcp_trino_request_refusals_total", reason="caller_busy") == 1
+    assert (gate.running, gate._running_by) == (0, {})
+
+
+def test_by_default_one_caller_may_take_every_slot():
+    async def scenario():
+        hold = asyncio.Event()
+
+        async def waits() -> str:
+            await hold.wait()
+            return "{}"
+
+        tool = audited(None, waits, gate=CallGate.from_config(core_config(max_concurrent_calls=3)))
+        held = [asyncio.ensure_future(_as("alice", tool)) for _ in range(3)]
+        await asyncio.sleep(0.01)
+        past = await _as("alice", tool)
+        hold.set()
+        return past, await asyncio.gather(*held)
+
+    past, held = asyncio.run(scenario())
+    assert held == ["{}"] * 3 and "3 tool calls already run" in _payload(past)["error"]
+
+
 def test_a_coroutine_tool_takes_a_slot_too():
     async def scenario():
         hold = asyncio.Event()
@@ -698,6 +755,7 @@ def test_a_refusal_answers_the_tools_error_shape():
 def test_the_execution_settings_and_their_defaults(monkeypatch):
     for name in (
         "MCP_MAX_CONCURRENT_CALLS",
+        "MCP_MAX_CONCURRENT_CALLS_PER_CALLER",
         "MCP_READY_TIMEOUT_SECONDS",
         "MCP_READY_CACHE_SECONDS",
         "MCP_RATE_LIMIT_CALLER_PER_MINUTE",
@@ -717,7 +775,9 @@ def test_the_execution_settings_and_their_defaults(monkeypatch):
         DEFAULT_RATE_LIMIT_CALLER_BURST,
     )
     assert cfg.rate_limit_client_per_minute == DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE == 0
+    assert cfg.max_concurrent_calls_per_caller == 0
     monkeypatch.setenv("MCP_MAX_CONCURRENT_CALLS", "8")
+    monkeypatch.setenv("MCP_MAX_CONCURRENT_CALLS_PER_CALLER", "2")
     monkeypatch.setenv("MCP_READY_TIMEOUT_SECONDS", "1.5")
     monkeypatch.setenv("MCP_READY_CACHE_SECONDS", "0")
     monkeypatch.setenv("MCP_RATE_LIMIT_CALLER_PER_MINUTE", "0")
@@ -725,6 +785,7 @@ def test_the_execution_settings_and_their_defaults(monkeypatch):
     monkeypatch.setenv("MCP_RATE_LIMIT_CLIENT_PER_MINUTE", "120")
     monkeypatch.setenv("MCP_RATE_LIMIT_CLIENT_BURST", "30")
     cfg = Config.from_env()
+    assert cfg.max_concurrent_calls_per_caller == 2
     assert (cfg.max_concurrent_calls, cfg.ready_timeout_seconds, cfg.ready_cache_seconds) == (
         8,
         1.5,
@@ -743,6 +804,8 @@ def test_the_execution_settings_and_their_defaults(monkeypatch):
     [
         ({"max_concurrent_calls": 0}, "MCP_MAX_CONCURRENT_CALLS=0"),
         ({"max_concurrent_calls": 1025}, "MCP_MAX_CONCURRENT_CALLS=1025"),
+        ({"max_concurrent_calls_per_caller": -1}, "MCP_MAX_CONCURRENT_CALLS_PER_CALLER=-1"),
+        ({"max_concurrent_calls_per_caller": 1025}, "MCP_MAX_CONCURRENT_CALLS_PER_CALLER=1025"),
         ({"ready_timeout_seconds": 0.0}, "MCP_READY_TIMEOUT_SECONDS=0"),
         ({"ready_timeout_seconds": float("nan")}, "MCP_READY_TIMEOUT_SECONDS=nan"),
         ({"ready_cache_seconds": -1.0}, "MCP_READY_CACHE_SECONDS=-1"),

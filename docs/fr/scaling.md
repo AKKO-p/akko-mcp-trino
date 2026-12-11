@@ -25,6 +25,10 @@ sampling, ni elicitation) et aucune notification en dehors d'un appel : une se
 porterait rien. Le client perd le flux qu'il peut ouvrir par `GET` pour ces notifications : le
 serveur répond `405`, ce que le client officiel accepte.
 
+Une session appartient à l'appelant vérifié qui l'a ouverte, ici comme en `sse` : une requête qui
+la nomme avec le token d'un autre utilisateur, ou d'une autre application, reçoit
+`404 Session not found`. Le même appelant la garde quand son token est renouvelé.
+
 Avec `MCP_STATELESS_HTTP=false`, la session vit dans la mémoire d'un pod. Un client dont la
 requête suivante atteint un autre pod reçoit `404 Session not found`, et le client officiel
 n'ouvre pas de nouvelle session : le MCP host affiche l'erreur. Un tel déploiement a besoin

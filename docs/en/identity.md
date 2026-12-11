@@ -38,6 +38,11 @@ in time.
 | `oauth2` | the local user, checked with `SELECT current_user` | Trino's native OAuth2 browser login; the driver caches tokens and signs in again when needed | local stdio hosts only, with a Trino coordinator configured for OAuth2 |
 | `service` | `TRINO_USER`, the same for every caller | a password, a client certificate, or no credential against a local coordinator | only when named: one identity for everyone, announced at start and to every host |
 
+In `jwt` and `impersonation`, the caller's name travels in the `X-Trino-User` header, which carries
+ISO-8859-1 characters only and which Trino does not decode. A call by a name with any other
+character is refused with an error of `kind` `permission`, before anything is sent: set
+`MCP_JWT_USER_CLAIM` to a claim that holds the user's login.
+
 In every mode, the caller's own token never reaches Trino: the MCP authorization specification
 forbids passing it on ("token passthrough"). In `jwt` mode the server sends it to the identity
 provider's token endpoint (`TRINO_TOKEN_EXCHANGE_URL`), and only there, to exchange it; the

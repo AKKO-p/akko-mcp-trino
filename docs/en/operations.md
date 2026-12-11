@@ -50,6 +50,14 @@ the server works. Size it from Trino, not from the pod:
 - take at least `peak calls at once / MCP_MAX_CONCURRENT_CALLS` replicas, and watch
   `mcp_trino_tool_calls_in_flight` and `mcp_trino_request_refusals_total{reason="busy"}`.
 
+By default, one caller may take every slot of a replica: an agent that runs long statements side by
+side then has everyone else refused `busy`. As soon as several callers share the server, set
+`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` (`limits.maxConcurrentCallsPerCaller` in the chart), to a
+quarter of `MCP_MAX_CONCURRENT_CALLS` for example. Past it, only that caller is refused, with
+`"kind": "busy"`; the audit and the metric give the reason `caller_busy`. Each replica counts the
+calls it runs. If every user reaches the server under one technical account, that account is one
+caller: leave the setting at `0`.
+
 A call keeps its slot until its thread ends, even when it has already answered its
 `time_budget` error: on a Trino that never answers, the slots fill up and new calls are refused
 `busy` rather than piling up threads. The budget counts from the call's arrival, and a query
@@ -253,7 +261,7 @@ An example line, a request without a token, the fifth line of its process:
 | `invalid_token` | 401 | a bearer that does not parse as a JWT, or any other failure of the check |
 | `bad_signature` | 401 | signed by a key of the JWKS, but the signature does not match |
 | `unknown_key` | 401 | the JWKS was read, and no key of it matches the token's `kid` (or the token names none) |
-| `jwks_unreachable` | 401 | the last read of the JWKS failed, and the server holds no key for the token's `kid` |
+| `jwks_unreachable` | 401 | the last read of the JWKS failed (no complete answer within `MCP_JWKS_TIMEOUT_SECONDS` included), and the server holds no key for the token's `kid` |
 | `wrong_algorithm` | 401 | an algorithm outside `MCP_JWT_ALGORITHMS`, or not the one its key declares |
 | `wrong_audience` | 401 | no audience this server accepts, or the audience of Trino's tokens (`TRINO_TOKEN_EXCHANGE_AUDIENCE`) |
 | `wrong_issuer` | 401 | another issuer than `MCP_OIDC_ISSUER` |
@@ -264,10 +272,11 @@ An example line, a request without a token, the fifth line of its process:
 | `host_not_allowed` | 421 | a `Host` outside `MCP_ALLOWED_HOSTS` |
 | `origin_not_allowed` | 403 | an `Origin` header while `MCP_ALLOWED_HOSTS` is set |
 | `payload_too_large` | 413 | a body past the SDK's limit |
-| `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired); only with `MCP_STATELESS_HTTP=false` or `sse` |
+| `session_invalid` | 404 | an MCP session the server does not know (another replica's, or expired), or one that another caller opened; only with `MCP_STATELESS_HTTP=false` or `sse` |
 | `not_found` | 404 | a path the server does not serve |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve |
 | `busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS`; the agent receives a tool error of `kind` `busy` |
+| `caller_busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS_PER_CALLER`, while the server has room for other callers; the agent receives a tool error of `kind` `busy` |
 | `audit_unavailable` | 0 | a tool call while the audit cannot be written, with `MCP_AUDIT_REQUIRED=true` |
 | `rate_limited` | 0 | a tool call past the caller's or the application's rate (`MCP_RATE_LIMIT_*`); the agent receives a tool error of `kind` `rate_limited` with `retry_after_seconds` |
 
@@ -566,7 +575,7 @@ These endpoints exist over the HTTP transports only, on the health port.
   before Trino by `reason`: `too_long`, `too_nested`, `caller_busy`, `no_worker`, `deadline` (a
   parse cut by the deadline) or `worker_failed`; never a statement or a name. It also exposes
   `mcp_trino_request_refusals_total`, the requests refused before any tool ran, by the `reason`
-  of their [audit line](#a-refused-request) (`busy` and `rate_limited` included),
+  of their [audit line](#a-refused-request) (`busy`, `caller_busy` and `rate_limited` included),
   `mcp_trino_tool_calls_in_flight`, the tool calls running in the process,
   `mcp_trino_trace_context_invalid_total`, the `traceparent` values ignored as not valid (in a
   request's `_meta`, or in the header of a trusted proxy, counted once per HTTP request that

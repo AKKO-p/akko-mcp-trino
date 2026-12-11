@@ -464,6 +464,26 @@ def test_jwt_mode_surfaces_a_refused_exchange_and_runs_nothing(monkeypatch):
     assert seen == {}
 
 
+def test_a_name_a_header_cannot_carry_is_refused_before_anything_is_sent(monkeypatch):
+    """Trino reads the user's name as it is in a header, one byte a character: such a name
+    passed the door, then each call failed on "'latin-1' codec can't encode"."""
+    import pytest
+
+    seen = _capture(monkeypatch)
+    exchange = _Exchange("eyJ.for-trino")
+    jwt_cfg, imp_cfg = _jwt_cfg(), _imp_cfg()
+    modes = [(jwt_cfg, JwtIdentity(jwt_cfg, exchange)), (imp_cfg, resolve_identity(imp_cfg))]
+    with _as_bearer("eyJ.for-mcp"):
+        for cfg, mode in modes:
+            client = TrinoClient(cfg, identity=mode)
+            with pytest.raises(PermissionError, match="outside ISO-8859-1.*MCP_JWT_USER_CLAIM"):
+                client.query("SELECT 1", user="\u65e5\u672c")
+            assert seen == {} and exchange.asked == []
+        for cfg, mode in modes:
+            TrinoClient(cfg, identity=mode).query("SELECT 1", user="ren\u00e9e")
+            assert seen["user"] == "ren\u00e9e", "a name the header carries is sent as it is"
+
+
 def test_jwt_mode_refuses_plain_http_at_start_and_per_query():
     import pytest
 

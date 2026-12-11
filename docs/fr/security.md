@@ -159,14 +159,17 @@ Le serveur vérifie le token de chaque appelant avec les clés publiées par l'i
 contrôle, et l'en-tête `kid` d'un token choisit la clé cherchée ; les lectures sont donc bornées,
 quoi que disent les tokens :
 
-- Un token est vérifié dans un thread de travail : un identity provider lent ou injoignable ne
+- Un token est vérifié hors de la boucle d'événements : un identity provider lent ou injoignable ne
   retient jamais les autres requêtes, y compris celles qui n'ont pas de token.
-- Une lecture du JWKS dure au plus `MCP_JWKS_TIMEOUT_SECONDS` (5 par défaut). Les clés sont
-  gardées `MCP_JWKS_CACHE_SECONDS` (300).
+- Une lecture du JWKS dure au plus `MCP_JWKS_TIMEOUT_SECONDS` (5 par défaut) en tout, même quand
+  l'identity provider envoie sa réponse octet par octet, et s'arrête à 1 Mio. Les clés sont gardées
+  `MCP_JWKS_CACHE_SECONDS` (300). Une entrée malformée du JWKS est ignorée, les autres sont gardées.
 - Le JWKS est relu au plus une fois toutes les `MCP_JWKS_MIN_REFRESH_SECONDS` (30), lecture en
   échec comprise. Un token qui nomme une clé que le serveur ne détient pas est refusé sans
-  lecture quand la dernière lecture est plus récente. Une seule lecture tourne à la fois, et
-  personne ne l'attend.
+  lecture quand la dernière lecture est plus récente. Une seule lecture tourne à la fois : un
+  token dont le serveur détient la clé ne l'attend pas ; un token dont la clé manque attend sa fin,
+  à 1000 au plus, pour que les tokens qui arrivent ensemble au démarrage ou à une rotation de clé
+  soient tous acceptés.
 - Une lecture en échec garde les clés déjà détenues : les tokens signés par une clé connue restent
   acceptés tant que l'identity provider est injoignable, et un token signé par une nouvelle clé
   l'est dès qu'une lecture réussit.

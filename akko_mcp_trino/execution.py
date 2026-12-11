@@ -13,7 +13,10 @@ Every tool call, a plugin's included, goes through one `CallGate`, in this order
 * **A slot**: at most ``MCP_MAX_CONCURRENT_CALLS`` calls run at once in the process. Past them a
   call is refused ``busy`` at once, never queued. A synchronous tool runs in a thread of the
   gate's own pool, sized to that bound, so that a slot always finds its thread, and the threads
-  the SDK and the verification of tokens share are never taken by tools.
+  the SDK and the verification of tokens share are never taken by tools. With
+  ``MCP_MAX_CONCURRENT_CALLS_PER_CALLER`` above 0, one caller (the same as for the rate limits)
+  holds at most that many of them, and the others stay free for everyone else: past it the agent
+  reads ``busy`` too, and the audit says ``caller_busy``.
 * **The call's budget** (``MCP_CALL_TIMEOUT_SECONDS``) counts from the call's arrival. Past its
   deadline, and a grace (``GRACE_SECONDS``) for the tool to answer its own error, the call
   answers its ``time_budget`` error, whatever its thread still waits on, and the Trino queries
@@ -29,7 +32,8 @@ those of every call in flight, for a server that stops.
 A refusal answers an MCP tool error (``isError: true``) whose text is the JSON every error of
 the tools has, ``{"error", "kind", "hint"}``, plus ``retry_after_seconds`` for a rate limit. The
 tool layer writes its audit line (``event: refused``); the gate counts it in
-``mcp_trino_request_refusals_total`` by its reason, ``busy`` or ``rate_limited``.
+``mcp_trino_request_refusals_total`` by its reason, ``busy``, ``caller_busy`` or
+``rate_limited``.
 """
 
 from __future__ import annotations
@@ -55,25 +59,32 @@ from .trino_client import Cancellation
 # Past a call's deadline, the time its tool has left to answer its own time_budget error (with
 # the ids of the queries it cancelled) before the gate answers it in its place.
 GRACE_SECONDS = 0.5
+# The reason, in the audit and in the metric, of a call past its caller's share of the slots.
+CALLER_BUSY = "caller_busy"
 # How often the buckets come back to full are forgotten: a full bucket is one never used.
 PRUNE_SECONDS = 60.0
 
 
 @dataclass(frozen=True)
 class Refusal:
-    """A call refused before its tool ran: ``reason`` (``busy``, ``rate_limited``,
-    ``audit_unavailable``), what the agent reads, and the seconds until a call would pass, for a
-    rate limit."""
+    """A call refused before its tool ran: ``reason`` (``busy``, ``caller_busy``,
+    ``rate_limited``, ``audit_unavailable``), what the agent reads, the seconds until a call
+    would pass, for a rate limit, and the ``kind`` of the error when it is not the reason."""
 
     reason: str
     message: str
     hint: str
     retry_after: float = 0.0
+    kind: str = ""
 
     def result(self) -> CallToolResult:
         """The MCP tool error the agent receives: ``isError``, and the JSON of the tools'
         errors as its text."""
-        body: dict[str, Any] = {"error": self.message, "kind": self.reason, "hint": self.hint}
+        body: dict[str, Any] = {
+            "error": self.message,
+            "kind": self.kind or self.reason,
+            "hint": self.hint,
+        }
         if self.retry_after > 0:
             body["retry_after_seconds"] = math.ceil(self.retry_after)
         text = json.dumps(body, separators=(",", ":"))
@@ -161,6 +172,7 @@ class CallGate:
         self,
         max_concurrent: int = DEFAULT_MAX_CONCURRENT_CALLS,
         *,
+        max_per_caller: int = 0,
         caller_per_minute: int = 0,
         caller_burst: int = 1,
         client_per_minute: int = 0,
@@ -171,12 +183,14 @@ class CallGate:
         grace_seconds: float = GRACE_SECONDS,
         guard: Optional[AuditGuard] = None,
     ) -> None:
-        """``max_concurrent`` calls at once; the caller's and the client's rate limits;
+        """``max_concurrent`` calls at once, ``max_per_caller`` of them for one caller (0: no
+        limit of its own); the caller's and the client's rate limits;
         ``fallback_caller``, the bucket of a call without a verified caller (``TRINO_USER``
         in the ``service`` mode); ``metrics`` count the refusals and the calls in flight;
         ``guard``, when given, refuses every call while the audit cannot be written."""
         self.guard = guard
         self._max = max_concurrent
+        self._max_per_caller = max_per_caller
         self._callers = TokenBuckets(caller_per_minute, caller_burst, clock)
         self._clients = TokenBuckets(client_per_minute, client_burst, clock)
         self._fallback = fallback_caller
@@ -184,6 +198,7 @@ class CallGate:
         self._grace = grace_seconds
         self._lock = threading.Lock()
         self._running = 0
+        self._running_by: dict[str, int] = {}  # caller: its calls running now, never 0
         self._active: dict[int, ToolCall] = {}
         # Threads are started on demand, never more than the calls admitted at once.
         self._threads = ThreadPoolExecutor(
@@ -194,10 +209,12 @@ class CallGate:
     def from_config(
         cls, config: Config, metrics: Any = None, guard: Optional[AuditGuard] = None
     ) -> "CallGate":
-        """The gate ``config`` sets: ``MCP_MAX_CONCURRENT_CALLS`` and ``MCP_RATE_LIMIT_*``;
+        """The gate ``config`` sets: ``MCP_MAX_CONCURRENT_CALLS``,
+        ``MCP_MAX_CONCURRENT_CALLS_PER_CALLER`` and ``MCP_RATE_LIMIT_*``;
         ``guard`` for ``MCP_AUDIT_REQUIRED``."""
         return cls(
             config.max_concurrent_calls,
+            max_per_caller=config.max_concurrent_calls_per_caller,
             caller_per_minute=config.rate_limit_caller_per_minute,
             caller_burst=config.rate_limit_caller_burst,
             client_per_minute=config.rate_limit_client_per_minute,
@@ -224,11 +241,15 @@ class CallGate:
         """The calls running now, threads that outlived their answer included."""
         return self._running
 
+    def _caller(self, principal: Any) -> str:
+        """Whom a call counts for: the verified subject, else the configured fallback."""
+        return getattr(principal, "subject", "") or self._fallback
+
     def _admit(self, principal: Any) -> Optional[Refusal]:
         """Take a slot and a call from each bucket, or say why not, taking nothing."""
         if self.guard is not None and self.guard.blocked():
             return UNAUDITED
-        caller = getattr(principal, "subject", "") or self._fallback
+        caller = self._caller(principal)
         client = getattr(principal, "client_id", "") or ""
         with self._lock:
             wait = self._callers.wait(caller) if self._callers.enabled else 0.0
@@ -248,11 +269,21 @@ class CallGate:
                     f"{self._max} tool calls already run on this server",
                     "Call again in a few seconds.",
                 )
+            mine = self._running_by.get(caller, 0)
+            if 0 < self._max_per_caller <= mine:
+                return Refusal(
+                    CALLER_BUSY,
+                    f"{mine} of your tool calls already run on this server, the most one "
+                    "caller may run at once",
+                    "Wait for one of them to end, then call again.",
+                    kind=BUSY,
+                )
             if self._callers.enabled:
                 self._callers.take(caller)
             if client and self._clients.enabled:
                 self._clients.take(client)
             self._running += 1
+            self._running_by[caller] = mine + 1
         self._in_flight()
         return None
 
@@ -260,10 +291,13 @@ class CallGate:
         if self._metrics is not None:
             self._metrics.calls_in_flight.set(self._running)
 
-    def _release(self, call: ToolCall) -> None:
-        """Free the slot of ``call``: its thread or its task has ended."""
+    def _release(self, call: ToolCall, caller: str) -> None:
+        """Free the slot of ``call`` of ``caller``: its thread or its task has ended."""
         with self._lock:
             self._running -= 1
+            self._running_by[caller] -= 1
+            if not self._running_by[caller]:
+                del self._running_by[caller]
             self._active.pop(id(call), None)
         self._in_flight()
 
@@ -296,6 +330,7 @@ class CallGate:
         if refusal is not None:
             self._refused(refusal)
             return refusal
+        caller = self._caller(principal)
         call.cancellation = Cancellation()
         context = contextvars.copy_context()
         with self._lock:
@@ -305,18 +340,18 @@ class CallGate:
             loop = asyncio.get_running_loop()
             if is_async:
                 future = loop.create_task(body(), context=context)
-                future.add_done_callback(lambda _: self._release(call))
+                future.add_done_callback(lambda _: self._release(call, caller))
             else:
                 # The thread frees its slot as it ends, whether or not anyone still awaits it.
                 def in_thread() -> Any:
                     try:
                         return context.run(body)
                     finally:
-                        self._release(call)
+                        self._release(call, caller)
 
                 future = loop.run_in_executor(self._threads, in_thread)
         except BaseException:
-            self._release(call)
+            self._release(call, caller)
             raise
         future.add_done_callback(_retrieved)
         left = call.time_left()

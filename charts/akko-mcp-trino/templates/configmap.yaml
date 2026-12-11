@@ -28,6 +28,7 @@
   "MCP_PROFILE_TIMEOUT_SECONDS" $v.limits.profileTimeoutSeconds
   "MCP_PROFILE_MAX_CONCURRENT" $v.limits.profileMaxConcurrent
   "MCP_MAX_CONCURRENT_CALLS" $v.limits.maxConcurrentCalls
+  "MCP_MAX_CONCURRENT_CALLS_PER_CALLER" $v.limits.maxConcurrentCallsPerCaller
   "MCP_RATE_LIMIT_CALLER_PER_MINUTE" $v.limits.rateLimitCallerPerMinute
   "MCP_RATE_LIMIT_CALLER_BURST" $v.limits.rateLimitCallerBurst
   "MCP_RATE_LIMIT_CLIENT_PER_MINUTE" $v.limits.rateLimitClientPerMinute

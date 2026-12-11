@@ -34,7 +34,7 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 | `TRINO_CANCEL_TIMEOUT_SECONDS` | how long the server waits for Trino to confirm the cancel of a query, more than 0. A cancel that is not confirmed is sent again a few times in the background; the call does not wait for it, and nothing more of the query is read | `2` |
 | `TRINO_MAX_PAGE_BYTES` | the most bytes of one page of Trino's answer, decompressed, 2097152 or more. The server asks for pages of 1 MB; only a row larger than that makes a larger page. Past the bound, the query is stopped and the error names this setting. The memory of the process follows it: two large pages are read at once, no more | `33554432` |
 | `TRINO_IDENTITY_MODE` | who the server is for Trino: `jwt`, `impersonation`, `oauth2` or `service` (see [Identity](identity.md)). An extension may add others; an unknown mode is a startup error | `jwt` |
-| `TRINO_TOKEN_EXCHANGE_URL` | `jwt`: the identity provider's token endpoint (https only) | none (required in `jwt`) |
+| `TRINO_TOKEN_EXCHANGE_URL` | `jwt`: the identity provider's token endpoint (https only). One exchange lasts `TRINO_REQUEST_TIMEOUT_SECONDS` at most in all; calls that arrive together with the same token share one exchange | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_CLIENT_ID`, `TRINO_TOKEN_EXCHANGE_CLIENT_SECRET` | `jwt`: this server's confidential client at the identity provider, sent with Basic authentication. `--check` never prints the secret | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_AUDIENCE` | `jwt`: the audience of the token requested for Trino, the one Trino's `required-audience` names; never an audience this server accepts | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_SCOPE` | `jwt`: scopes to request with this token, space-separated | none |
@@ -68,6 +68,7 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | Variable | Meaning | Default |
 |---|---|---|
 | `MCP_MAX_CONCURRENT_CALLS` | tool calls one server process runs at once, from 1 to 1024, each in a thread of its own. Past them, a call is refused `busy` at once, never queued. A call answered at its deadline keeps its slot until its thread really ends | `32` |
+| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | how many of those calls one caller may run at once, up to 1024, `0` for no limit of its own. The caller is the same as for the rate limit below. Past it, only that caller is refused `busy`, and the audit says `caller_busy`. Set it as soon as several callers share the server | `0` |
 | `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | calls a minute each caller may make, `0` for no limit. The caller is the verified subject; without one, in `service` mode, every call counts as `TRINO_USER`, and otherwise as one shared caller | `600` |
 | `MCP_RATE_LIMIT_CALLER_BURST` | calls a caller may make at once before the rate applies, from 1 to 1000000 | `60` |
 | `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | calls a minute each client application may make, whoever its user, `0` for no limit. The application is the verified `client_id` of the token (`MCP_JWT_CLIENT_CLAIMS`); a call without one has no such limit. Off by default: every user of one desktop host may share its `client_id` | `0` |
@@ -99,7 +100,7 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | `MCP_OIDC_AUDIENCE` | the audience a token must carry: the one the identity provider gives tokens issued for this server (RFC 8707); never Trino's | none (this or `MCP_RESOURCE_URL` is required when authentication is enabled) |
 | `MCP_RESOURCE_URL` | this server's canonical URL, such as `https://mcp.example.com/mcp`. It is accepted as an audience, and named in the protected resource metadata the server then publishes (RFC 9728) and in the challenge of a `401` | none |
 | `MCP_JWT_LEEWAY_SECONDS` | tolerance on `exp`, `nbf` and `iat` for clock drift between the issuer and this server | `30` |
-| `MCP_JWKS_TIMEOUT_SECONDS` | the most seconds one read of the JWKS may take, above 0 | `5` |
+| `MCP_JWKS_TIMEOUT_SECONDS` | the most seconds one read of the JWKS may take in all, above 0. Past it the read has failed, even when the identity provider is still sending | `5` |
 | `MCP_JWKS_CACHE_SECONDS` | how long the keys read from the JWKS are kept before they are read again, at least `MCP_JWKS_MIN_REFRESH_SECONDS` | `300` |
 | `MCP_JWKS_MIN_REFRESH_SECONDS` | the shortest interval between two reads of the JWKS, a failed read included, 1 or more: a token naming a key the server does not hold causes a read only once this interval has passed (see [Security](security.md#authentication)) | `30` |
 | `MCP_JWT_USER_CLAIM` | the claim that names the user, as your access rules know it. Keycloak, Entra ID, Okta and Dex put an opaque id in `sub`: name another claim, such as `preferred_username`, `upn` or `uid`. A token without the claim is refused; no other claim is tried | `sub` |

@@ -8,14 +8,19 @@ local development and tests only; `build_auth` never selects it.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
 import threading
 import time
+from concurrent.futures import Future
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any, Callable, Optional, Protocol, Sequence, Union
+from urllib.parse import urlsplit
 
+from .bounded_http import read_json
 from .config import (
     DEFAULT_JWKS_CACHE_SECONDS,
     DEFAULT_JWKS_MIN_REFRESH_SECONDS,
@@ -24,6 +29,8 @@ from .config import (
 )
 
 log = logging.getLogger(__name__)
+# The tokens that may wait for one read of the JWKS; the others are answered at once.
+MAX_WAITING_FOR_JWKS = 1000
 
 
 @dataclass(frozen=True)
@@ -290,12 +297,18 @@ class JwksKeys:
     what the token's ``kid`` says. So the keys are read again only when they are older than
     ``cache_seconds`` or a token names a ``kid`` they do not hold, and in either case at most
     once every ``min_refresh_seconds``, a failed read included: a stream of tokens naming
-    unknown keys causes one read per interval, never one per token. One read runs at a time,
-    and nobody waits for it: a caller that finds a read under way is answered from the keys
-    already held. A failed read keeps the keys held, so an identity provider that cannot be
-    reached does not refuse tokens signed with a key already known. ``fetch`` returns the
-    JWKS document (a dict) and raises on failure; ``on_fetch`` hears ``True`` or ``False``
-    after each read; ``clock`` is injectable for tests.
+    unknown keys causes one read per interval, never one per token.
+
+    One read runs at a time, in a thread of its own, and ends within ``timeout_seconds`` in
+    all, whatever the identity provider sends: past it, the read has failed, and what it may
+    still bring is ignored. A token whose key is held never waits for a read another token
+    caused; one whose key is missing waits for the read under way, at most
+    `MAX_WAITING_FOR_JWKS` of them, then is answered from what it brought. ``ready_for`` waits
+    in the event loop, without a thread. A failed read keeps the keys held, so an identity
+    provider that cannot be reached does not refuse tokens signed with a key already known.
+
+    ``fetch`` returns the JWKS document (a dict) and raises on failure; ``on_fetch`` hears
+    ``True`` or ``False`` after each read; ``clock`` is injectable for tests.
     """
 
     def __init__(
@@ -304,6 +317,7 @@ class JwksKeys:
         *,
         cache_seconds: float,
         min_refresh_seconds: float,
+        timeout_seconds: float = DEFAULT_JWKS_TIMEOUT_SECONDS,
         on_fetch: Optional[Callable[[bool], None]] = None,
         clock: Callable[[], float] = time.monotonic,
     ):
@@ -311,6 +325,7 @@ class JwksKeys:
         self._fetch = fetch
         self._cache = cache_seconds
         self._min_refresh = min_refresh_seconds
+        self._timeout = timeout_seconds
         self._on_fetch = on_fetch
         self._clock = clock
         self._keys: dict[str, Any] = {}
@@ -318,7 +333,10 @@ class JwksKeys:
         self._attempted_at: Optional[float] = None
         # Whether the last read failed: a key missing then is the JWKS's absence, not the token's.
         self._failed = False
-        self._reading = threading.Lock()
+        # The read under way, done when it ends, and the tokens that joined it.
+        self._reading: Optional[Future[None]] = None
+        self._joined = 0
+        self._lock = threading.Lock()
 
     @classmethod
     def from_url(
@@ -330,33 +348,63 @@ class JwksKeys:
         min_refresh_seconds: float,
         on_fetch: Optional[Callable[[bool], None]] = None,
     ) -> "JwksKeys":
-        """Keys read from ``url`` by PyJWT's client (http and https only, no redirect),
-        within ``timeout_seconds``; PyJWT's own cache is off, this class is the cache."""
-        from jwt import PyJWKClient
-
-        client = PyJWKClient(url, cache_jwk_set=False, timeout=timeout_seconds)
+        """Keys read from ``url`` (http and https only, no redirect, at most
+        ``MAX_ANSWER_BYTES``), within ``timeout_seconds`` in all."""
+        if urlsplit(url).scheme.lower() not in ("http", "https"):
+            raise ValueError(f"MCP_JWKS_URL={url}: the JWKS is read over https or http only")
         return cls(
-            client.fetch_data,
+            partial(read_json, url, timeout_seconds),
             cache_seconds=cache_seconds,
             min_refresh_seconds=min_refresh_seconds,
+            timeout_seconds=timeout_seconds,
             on_fetch=on_fetch,
         )
 
     def get_signing_key_from_jwt(self, token: str) -> Any:
-        """The key the token's ``kid`` names; raises ``PyJWKClientError`` when none is held."""
+        """The key the token's ``kid`` names, waiting in this thread for the read it needs;
+        raises ``PyJWKClientError`` when none is held."""
         import jwt as _jwt
 
-        kid = _jwt.get_unverified_header(token).get("kid")
-        if not isinstance(kid, str):
+        kid = _kid(token)
+        if kid is None:
             raise _jwt.PyJWKClientError("the token names no key")
-        if self._stale(kid) and not self._attempted_recently():
-            self._read()
+        read = self._read_for(kid)
+        if read is not None:
+            read.result()
         key = self._keys.get(kid)
-        if key is None and self._failed:
+        if key is None and (self._failed or self._loaded_at is None):
             raise _jwt.PyJWKClientConnectionError("the JWKS could not be read")
         if key is None:
             raise _jwt.PyJWKClientError("no signing key matches the token")
         return key
+
+    async def ready_for(self, token: str) -> None:
+        """Wait, in the event loop, for the read ``token`` needs, when it needs one; the
+        signature is then verified without waiting."""
+        try:
+            kid = _kid(token)
+        except Exception:  # noqa: BLE001 - not a JWT: its verification says so
+            return
+        read = self._read_for(kid) if kid is not None else None
+        if read is not None:
+            await asyncio.wrap_future(read)
+
+    def _read_for(self, kid: str) -> Optional["Future[None]"]:
+        """The read a token naming ``kid`` must wait for: the one under way when its key is
+        missing, or the one it causes; None when it is answered from the keys held."""
+        with self._lock:
+            if self._reading is not None:
+                if kid in self._keys or self._joined >= MAX_WAITING_FOR_JWKS:
+                    return None
+                self._joined += 1
+                return self._reading
+            if not self._stale(kid) or self._attempted_recently():
+                return None
+            read: Future[None] = Future()
+            read.set_running_or_notify_cancel()  # a token that leaves never cancels the read
+            self._reading, self._joined = read, 0
+        self._start(read)
+        return read
 
     def _stale(self, kid: str) -> bool:
         """True when the held keys miss ``kid`` or are past their lifetime."""
@@ -367,44 +415,81 @@ class JwksKeys:
         )
 
     def _attempted_recently(self) -> bool:
-        """True when a read was attempted, successful or not, in the last interval."""
+        """True when a read, successful or not, ended in the last interval."""
         return (
             self._attempted_at is not None
             and self._clock() - self._attempted_at < self._min_refresh
         )
 
-    def _read(self) -> None:
-        """Read the JWKS once, unless another read is under way; keep the held keys on failure."""
-        if not self._reading.acquire(blocking=False):
-            return
-        try:
-            if self._attempted_recently():  # another thread read them in the meantime
-                return
-            self._attempted_at = self._clock()
-            try:
-                from jwt import PyJWKSet
+    def _start(self, read: "Future[None]") -> None:
+        """Read the JWKS in a thread, and end ``read`` when it has, or when its time is over."""
+        began = self._clock()
+        late = threading.Timer(self._timeout, self._end, (read, began, None, "TimeoutError"))
+        late.daemon = True
 
-                jwk_set = PyJWKSet.from_dict(self._fetch())
-                keys = {
-                    k.key_id: k
-                    for k in jwk_set.keys
-                    if k.key_id and k.public_key_use in ("sig", None)
-                }
-                if not keys:
-                    raise ValueError("the JWKS holds no signing key with a kid")
-            except Exception as exc:  # noqa: BLE001 — any failure keeps the held keys
-                log.warning("JWKS read failed: %s", type(exc).__name__)
-                self._failed = True
-                if self._on_fetch is not None:
-                    self._on_fetch(False)
+        def run() -> None:
+            try:
+                keys, error = _signing_keys(self._fetch()), ""
+            except Exception as exc:  # noqa: BLE001 - any failure keeps the held keys
+                keys, error = None, type(exc).__name__
+            late.cancel()
+            self._end(read, began, keys, error)
+
+        try:
+            late.start()
+            threading.Thread(target=run, name="mcp-jwks", daemon=True).start()
+        except RuntimeError as exc:  # no thread to spare: a failed read, never one without end
+            late.cancel()
+            self._end(read, began, None, type(exc).__name__)
+
+    def _end(
+        self, read: "Future[None]", began: float, keys: Optional[dict[str, Any]], error: str
+    ) -> None:
+        """Keep the ``keys`` of ``read``, or its failure, once: what comes later is ignored."""
+        with self._lock:
+            if self._reading is not read:
                 return
-            self._keys = keys
-            self._loaded_at = self._attempted_at
-            self._failed = False
+            self._reading = None
+            # The interval counts from the end, so that a slow read is not followed by another.
+            self._attempted_at = self._clock()
+            self._failed = keys is None
+            if keys is not None:
+                self._keys, self._loaded_at = keys, began
+        if keys is None:
+            log.warning("JWKS read failed: %s", error)
+        try:
             if self._on_fetch is not None:
-                self._on_fetch(True)
+                self._on_fetch(keys is not None)
         finally:
-            self._reading.release()
+            read.set_result(None)
+
+
+def _kid(token: str) -> Optional[str]:
+    """The ``kid`` of the token's header, None when it names none; raises on what is no JWT."""
+    import jwt as _jwt
+
+    kid = _jwt.get_unverified_header(token).get("kid")
+    return kid if isinstance(kid, str) else None
+
+
+def _signing_keys(document: Any) -> dict[str, Any]:
+    """The signing keys of a JWKS ``document``, by ``kid``. An entry that is malformed, of an
+    unknown type or without a textual ``kid`` is left out, never a reason to refuse the others;
+    raises when none is left."""
+    from jwt import PyJWK
+
+    keys = {}
+    for entry in document["keys"]:
+        try:
+            key = PyJWK(entry)
+        except Exception:  # noqa: BLE001 - whatever an entry holds, it concerns no other
+            continue
+        kid = key.key_id
+        if isinstance(kid, str) and kid and key.public_key_use in ("sig", None):
+            keys[kid] = key
+    if not keys:
+        raise ValueError("the JWKS holds no signing key with a kid")
+    return keys
 
 
 class JwksJwtAuth:
@@ -457,6 +542,16 @@ class JwksJwtAuth:
     def verify(self, headers: dict) -> Optional[Principal]:
         """Verify the bearer's signature, issuer, audience and expiry; None if absent or invalid."""
         return self.check(headers).principal
+
+    async def check_async(self, headers: dict) -> TokenVerdict:
+        """``check``, from the event loop: the read of the JWKS the token needs is waited for
+        without a thread, then the signature is verified in one, so tokens that wait never hold
+        up those whose key is known."""
+        token = extract_bearer_token(headers)
+        ready_for = getattr(self._client, "ready_for", None)
+        if token and ready_for is not None:
+            await ready_for(token)
+        return await asyncio.to_thread(self.check, headers)
 
     def check(self, headers: dict) -> TokenVerdict:
         """Verify the bearer like ``verify``, and say why when it is refused: a code of

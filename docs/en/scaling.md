@@ -24,6 +24,10 @@ elicitation) and no notification outside a call, so a session would carry nothin
 loses the stream it may open with `GET` for such notifications: the server answers `405`, which the
 official client accepts.
 
+A session belongs to the verified caller that opened it, here and with `sse`: a request that names
+it with the token of another user, or of another application, gets `404 Session not found`. The same
+caller keeps it when its token is renewed.
+
 With `MCP_STATELESS_HTTP=false`, the session lives in the memory of one pod. A client whose next
 request reaches another pod gets `404 Session not found`, and the official client does not open
 a new session: the host shows the error. Such a deployment needs an affinity that sends every

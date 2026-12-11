@@ -587,6 +587,14 @@
           "minimum": 1,
           "maximum": 1024
         },
+        "maxConcurrentCallsPerCaller": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1024
+        },
         "rateLimitCallerPerMinute": {
           "type": [
             "integer",
