@@ -174,10 +174,12 @@ def test_the_readiness_settings_reach_the_probe(monkeypatch):
     seen = []
     monkeypatch.setattr(
         "akko_mcp_trino.health.ReadinessProbe.__init__",
-        lambda self, client, timeout, cache: seen.append((timeout, cache)) or None,
+        lambda self, client, timeout, cache, *, keep_seconds: (
+            seen.append((timeout, cache, keep_seconds)) or None
+        ),
     )
-    build_health_app(_CountingTrino(), timeout=1.5, cache_seconds=7)
-    assert seen == [(1.5, 7)]
+    build_health_app(_CountingTrino(), timeout=1.5, cache_seconds=7, keep_seconds=90)
+    assert seen == [(1.5, 7, 90)]
 
 
 def test_the_probe_bounds_every_query_and_request_of_trino(monkeypatch):
@@ -751,3 +753,49 @@ def test_the_execution_settings_and_their_defaults(monkeypatch):
 )
 def test_an_execution_setting_out_of_its_bounds_refuses_to_start(over, problem):
     assert any(p.startswith(problem) for p in core_config(**over).problems())
+
+
+def test_a_ready_trino_is_asked_once_a_minute_and_a_failed_one_again_soon():
+    now, failing, asked = [0.0], [False], []
+
+    class _Trino:
+        def ping(self, timeout):
+            asked.append(now[0])
+            if failing[0]:
+                raise OSError("down")
+
+    def probe(cache, keep):
+        return ReadinessProbe(_Trino(), 1, cache, clock=lambda: now[0], keep_seconds=keep)
+
+    async def every_second(one, seconds):
+        for _ in range(seconds):
+            await one.check()
+            now[0] += 1
+
+    asyncio.run(every_second(probe(5, 60), 120))
+    assert asked == [0, 60]
+    failing[0] = True
+    asked.clear()
+    asyncio.run(every_second(probe(5, 60), 15))
+    assert asked == [120, 125, 130], "a Trino that comes back is seen within the short time"
+    failing[0] = False
+    asked.clear()
+    asyncio.run(every_second(probe(0, 60), 3))
+    assert len(asked) == 3, "0 keeps nothing"
+
+
+def test_the_queries_of_the_probe_carry_their_own_tag(monkeypatch):
+    import akko_mcp_trino.trino_client as tc
+    from tests.tool_doubles import core_config
+
+    seen = []
+
+    def connect(**settings):
+        seen.append(settings["client_tags"])
+        raise OSError("no Trino here")
+
+    monkeypatch.setattr(tc.trino.dbapi, "connect", connect)
+    with pytest.raises(OSError):
+        tc.TrinoClient(core_config()).ping(1)
+    assert seen == [["mcp-ready"]]
+    assert any("MCP_READY_KEEP" in p for p in core_config(ready_keep_seconds=-1).problems())

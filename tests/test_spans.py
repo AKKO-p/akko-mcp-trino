@@ -82,6 +82,10 @@ class _Cursor:
                 self.query_id,
             )
 
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
+
     def fetchmany(self, n):
         return [(CANARY,)]
 

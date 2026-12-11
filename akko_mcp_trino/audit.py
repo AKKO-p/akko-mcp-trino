@@ -77,7 +77,7 @@ DEFAULT_AUDIT_MAX_NAMES = 200
 
 # The refusals of one reason and caller written a minute (``MCP_AUDIT_REFUSALS_PER_MINUTE``):
 # past them, one line counts the others.
-DEFAULT_AUDIT_REFUSALS_PER_MINUTE = 600
+DEFAULT_REFUSALS_PER_MINUTE = 600
 REFUSALS_WINDOW_SECONDS = 60.0
 # The addresses the line that counts refusals names; the others are counted.
 REPEATED_ADDRESSES = 20

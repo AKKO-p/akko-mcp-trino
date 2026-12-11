@@ -455,6 +455,7 @@ def _serve(  # pragma: no cover - process glue, proven by running it
                 metrics=metrics,
                 timeout=config.ready_timeout_seconds,
                 cache_seconds=config.ready_cache_seconds,
+                keep_seconds=config.ready_keep_seconds,
                 watch=watch,
                 audit_blocked=gate.guard.blocked if gate.guard is not None else None,
             ),

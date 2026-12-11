@@ -13,8 +13,9 @@ outage into a total one. /ready checks Trino the way the identity mode can (a bo
 Nothing /ready does blocks the event loop /health answers on: the probe of Trino runs in a
 thread of its own (`ReadinessProbe`), one at a time, waited for ``MCP_READY_TIMEOUT_SECONDS``
 at most (its queries and requests are bounded by the same time); past it, /ready answers
-``trino_timeout`` while the probe ends on its own. Its answer is kept
-``MCP_READY_CACHE_SECONDS``, so frequent probes do not each reach Trino. A Trino that accepts
+``trino_timeout`` while the probe ends on its own. A failure is kept
+``MCP_READY_CACHE_SECONDS`` and a success ``MCP_READY_KEEP_SECONDS``, so that a Trino that
+answers receives one probe a minute and one that comes back is seen at once. A Trino that accepts
 connections and never answers makes the pod not ready, never restarted.
 
 The health port answers anyone who reaches it, without a token: a failed /ready says why
@@ -42,7 +43,11 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from .config import DEFAULT_READY_CACHE_SECONDS, DEFAULT_READY_TIMEOUT_SECONDS
+from .config import (
+    DEFAULT_READY_CACHE_SECONDS,
+    DEFAULT_READY_KEEP_SECONDS,
+    DEFAULT_READY_TIMEOUT_SECONDS,
+)
 from .trino_client import TrinoClient, TrinoNotReady
 
 log = logging.getLogger(__name__)
@@ -157,9 +162,11 @@ class LoopWatch:
 class ReadinessProbe:
     """Whether Trino is ready, asked out of the event loop: one probe at a time in a thread of
     its own (``TrinoClient.ping``, bounded by ``timeout``), waited for ``timeout`` seconds at
-    most, its answer kept ``cache_seconds``. A probe still running past ``timeout`` answers
-    ``trino_timeout``, and no other starts until it ends: a Trino that never answers holds one
-    thread, never more."""
+    most, a failure kept ``cache_seconds`` and a success ``keep_seconds`` (never less; nothing
+    is kept when ``cache_seconds`` is 0). A query Trino has answered since (``answered_at`` of
+    the client) is as good a proof as a probe: a server in use sends none. A probe still running
+    past ``timeout`` answers ``trino_timeout``, and no other starts until it ends: a Trino that
+    never answers holds one thread, never more."""
 
     def __init__(
         self,
@@ -167,10 +174,12 @@ class ReadinessProbe:
         timeout: float = DEFAULT_READY_TIMEOUT_SECONDS,
         cache_seconds: float = DEFAULT_READY_CACHE_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        keep_seconds: float = 0.0,
     ) -> None:
         """Keep the client and the bounds; nothing probes Trino before ``check``."""
         self._client, self._timeout = client, timeout
         self._cache, self._clock = cache_seconds, clock
+        self._keep = max(cache_seconds, keep_seconds) if cache_seconds > 0 else 0.0
         self._thread = ThreadPoolExecutor(max_workers=1, thread_name_prefix="mcp-ready")
         # Reentrant: a probe that ended before its callback is added runs it here, at once.
         self._lock = threading.RLock()
@@ -194,8 +203,13 @@ class ReadinessProbe:
         """``ready``, or the code of the reason Trino is not, with the exception behind it."""
         with self._lock:
             last = self._last
-            if last is not None and self._clock() - last[0] < self._cache:
-                return last[1], last[2]
+            answered = getattr(self._client, "answered_at", None)
+            if answered is not None and (last is None or answered > last[0]):
+                last = (answered, READY, None)
+            if last is not None:
+                kept = self._keep if last[1] == READY else self._cache
+                if self._clock() - last[0] < kept:
+                    return last[1], last[2]
             pending = self._pending
             if pending is None:
                 pending = self._pending = self._thread.submit(self._probe)
@@ -221,15 +235,16 @@ def build_health_app(
     cache_seconds: float = DEFAULT_READY_CACHE_SECONDS,
     watch: Optional[LoopWatch] = None,
     audit_blocked: Optional[Callable[[], bool]] = None,
+    keep_seconds: float = DEFAULT_READY_KEEP_SECONDS,
 ) -> Starlette:
     """The health app: ``/health`` never touches Trino and answers 503 when ``watch`` says the
     loop of the tools is stalled; ``/ready`` answers 503 ``audit_unavailable`` while
     ``audit_blocked`` says so (given with ``MCP_AUDIT_REQUIRED=true`` only); ``/ready`` checks Trino
-    (``TrinoClient.ping``, by a `ReadinessProbe` of ``timeout`` and ``cache_seconds``) and
-    answers a code when it is not ready, ``/metrics`` when metrics are given.
+    (``TrinoClient.ping``, by a `ReadinessProbe` of ``timeout``, ``cache_seconds`` and
+    ``keep_seconds``) and answers a code when it is not ready, ``/metrics`` when metrics are given.
     """
     last = [READY]
-    probe = ReadinessProbe(client, timeout, cache_seconds)
+    probe = ReadinessProbe(client, timeout, cache_seconds, keep_seconds=keep_seconds)
 
     def observe(result: str, exc: BaseException | None = None) -> None:
         if metrics is not None:

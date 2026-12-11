@@ -93,6 +93,8 @@ CORE_MODULES = {
     "tools",
     "transport_security",
     "trino_call",
+    "trino_session",
+    "values",
     "trino_client",
 }
 
@@ -223,10 +225,12 @@ def test_the_core_audit_line_has_its_fields_and_trino_gets_only_its_two_tags():
     }
     assert makers == {"trino_call.py"}
     # The client tags of the core: one marks the statements of the filter by Trino's rights,
-    # the other, by default, the aggregate query of profile_table (MCP_PROFILE_CLIENT_TAG).
+    # one, by default, the aggregate query of profile_table (MCP_PROFILE_CLIENT_TAG), and one the
+    # readiness probe.
     assert set(re.findall(r'^[A-Z_]*TAG = "([^"]*)"', _source(), re.M)) == {
         "mcp-gate",
         "mcp-profile",
+        "mcp-ready",
     }
     assert "query_tags(GATE_TAG)" in (CORE / "trino_client.py").read_text(encoding="utf-8")
 

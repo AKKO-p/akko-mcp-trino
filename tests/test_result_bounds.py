@@ -275,11 +275,27 @@ def test_trino_comment_controls_removed_and_bounded_in_describe_table():
     assert "comments_cut" not in out
 
 
+def test_a_type_of_thousands_of_fields_is_cut_and_named():
+    wide = {
+        "columns": ["Column", "Type", "Extra", "Comment"],
+        "rows": [["a", "row(" + "x" * 200_000 + ")", "", ""], ["b", "bigint", "", ""]],
+        "row_count": 2,
+        "truncated": False,
+    }
+    mcp = _server_with(FakeClient(result=wide))
+    out = json.loads(in_request(lambda: mcp.tools["describe_table"]("demo", "crm", "t")))
+    assert len(out["rows"][0][1]) == 4000 and out["types_cut"] == ["a"]
+    assert out["rows"][1][1] == "bigint"
+
+
 def test_a_row_without_a_comment_column_is_served_as_it_is():
     short = {"columns": ["Column", "Type"], "rows": [["id", "bigint"]], "row_count": 1}
     mcp = _server_with(FakeClient(result=short))
     out = json.loads(in_request(lambda: mcp.tools["describe_table"]("demo", "crm", "t")))
     assert out["rows"] == [["id", "bigint"]] and "comments_cut" not in out
+    mcp = _server_with(FakeClient(result={"columns": ["Column"], "rows": [["id"]], "row_count": 1}))
+    out = json.loads(in_request(lambda: mcp.tools["describe_table"]("demo", "crm", "t")))
+    assert out["rows"] == [["id"]] and "types_cut" not in out
 
 
 def test_trino_comment_controls_removed_and_bounded_in_describe_schema():

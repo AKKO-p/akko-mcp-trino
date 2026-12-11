@@ -793,13 +793,15 @@ def test_a_query_over_its_time_budget_is_cancelled_and_says_so(monkeypatch):
 def test_an_error_before_the_budget_is_the_error_itself(monkeypatch):
     import pytest
 
+    denied = {"errorType": "USER_ERROR", "message": "Access Denied: Cannot select"}
+
     class _Fails(_Cancellable):
         def fetchmany(self, n):
-            raise RuntimeError("Access Denied: Cannot select")
+            raise tc.trino.exceptions.TrinoUserError(denied)
 
     cur = _Fails([])
     _patch_cursor(monkeypatch, cur)
-    with pytest.raises(RuntimeError, match="Access Denied"):
+    with pytest.raises(tc.trino.exceptions.TrinoUserError, match="Access Denied"):
         _client(_cfg(query_timeout_seconds=30)).query("SELECT 1")
     assert cur.cancelled == 0
 

@@ -699,6 +699,10 @@ class _Cursor:
         if self._fail is not None:
             raise self._fail
 
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
+
     def fetchmany(self, n):
         return [(1,)]
 

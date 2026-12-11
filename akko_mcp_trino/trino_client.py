@@ -55,18 +55,30 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import json
 import logging
 import re
 import threading
 import time
 import warnings
 import webbrowser
-from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional, Protocol, Sequence, Union
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    Callable,
+    Iterator,
+    NamedTuple,
+    Optional,
+    Protocol,
+    Sequence,
+    Union,
+)
 
 import httpx
 import trino
 import trino.auth
 import trino.constants
+import trino.exceptions
 from urllib3.exceptions import InsecureRequestWarning
 
 from . import spans
@@ -75,6 +87,8 @@ from .config import Config
 from .identity import current_bearer
 from .token_exchange import TokenExchange
 from .trino_call import call_headers, call_tags, commented
+from .trino_session import CANCEL_PAUSES, CancelFailed, Stopped, TrinoSession
+from .values import row_decoder
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .extensions import Extension
@@ -178,6 +192,8 @@ class Cancellation:
 # The client tag of the statements the filter by Trino's rights runs for a caller.
 GATE_TAG = "mcp-gate"
 
+# The client tag of the readiness probe's queries: an administrator tells them from the agents'.
+READY_TAG = "mcp-ready"
 _query_tags: contextvars.ContextVar[tuple[str, ...]] = contextvars.ContextVar(
     "mcp_query_tags", default=()
 )
@@ -191,6 +207,57 @@ def query_tags(*tags: str) -> Iterator[None]:
         yield
     finally:
         _query_tags.reset(token)
+
+
+class _Data(NamedTuple):
+    """The bounds of the answer a statement is read for (see `data_rows`)."""
+
+    cell_chars: int
+    max_bytes: int
+
+
+_data: contextvars.ContextVar[Optional[_Data]] = contextvars.ContextVar("mcp_data", default=None)
+
+
+@contextlib.contextmanager
+def data_rows(cell_chars: int, max_bytes: int) -> Iterator[None]:
+    """The queries run in the block read data for an answer of at most ``max_bytes``, each cell
+    of at most ``cell_chars`` characters: they keep no more of a value than that answer can show
+    (with room for the characters its cleaning removes), stop reading once it is full, and
+    give the values as Trino writes them, for JSON (`akko_mcp_trino.values`)."""
+    token = _data.set(_Data(cell_chars, max_bytes))
+    try:
+        yield
+    finally:
+        _data.reset(token)
+
+
+def shortened(value: Any, room: int) -> tuple[Any, int]:
+    """``value`` without what is past its first ``room`` characters, and about how many it
+    holds. A text is cut; an array or a map keeps its first elements, so that its JSON text
+    starts the same and is still longer than ``room`` when it was."""
+    if isinstance(value, str):
+        return (value[:room], room) if len(value) > room else (value, len(value) + 2)
+    if not isinstance(value, (list, dict)):
+        return value, len(str(value)) if isinstance(value, int) else 20
+    used = 2
+    if isinstance(value, dict):
+        pairs: dict[str, Any] = {}
+        for key, item in value.items():
+            if used > room:
+                return pairs, used
+            kept, size = shortened(item, room)
+            pairs[key] = kept
+            used += len(key) + 4 + size
+        return value if used <= room else pairs, used
+    items: list[Any] = []
+    for item in value:
+        if used > room:
+            return items, used
+        kept, size = shortened(item, room)
+        items.append(kept)
+        used += 2 + size
+    return value if used <= room else items, used
 
 
 def gate_runner(run: Callable[..., dict]) -> Callable[..., dict]:
@@ -231,6 +298,36 @@ def verify_setting(config: Config) -> Union[bool, str]:
     if v.lower() == "false":
         return False
     return v  # a CA bundle path
+
+
+def _cancelled_in_trino(cursor: Any, pauses: Sequence[float] = CANCEL_PAUSES) -> None:
+    """Cancel the query of ``cursor`` in Trino, again after each of ``pauses`` while Trino does
+    not confirm it."""
+    for pause in (*pauses, None):
+        try:
+            return cursor.cancel()
+        except CancelFailed:
+            if pause is None:
+                logging.getLogger(__name__).warning(
+                    "Trino did not confirm the cancel of query %s", cursor.query_id
+                )
+            else:
+                time.sleep(pause)
+        except Exception:  # noqa: BLE001 - the query ended, or the client cannot cancel it
+            return
+
+
+def _finish(cursor: Any) -> None:
+    """Cancel what is left of a query whose caller has its answer, or its error: once here,
+    then out of the caller's way while Trino does not confirm it."""
+    try:
+        cursor.cancel()
+    except CancelFailed:
+        threading.Thread(
+            target=_cancelled_in_trino, args=(cursor,), name="mcp-cancel", daemon=True
+        ).start()
+    except Exception:  # noqa: BLE001 - the query ended: there is nothing left to stop
+        pass
 
 
 class IdentityMode(Protocol):
@@ -524,16 +621,20 @@ class TrinoClient:
         a query run now. Nothing connects until ``query``."""
         self._config = config
         self._metrics = metrics
+        # When Trino last answered a query whole (``time.monotonic``): proof that it is ready.
+        self.answered_at: Optional[float] = None
         self._identity = identity if identity is not None else resolve_identity(config)
         self._tags = tags
         quiet_unverified_trino(config)
 
     def ping(self, timeout: float = INFO_TIMEOUT_SECONDS) -> None:
         """Readiness, as the identity mode checks it, every query and request of it within
-        ``timeout`` seconds; its queries stay out of the query metrics."""
+        ``timeout`` seconds; its queries stay out of the query metrics and carry the client tag
+        ``mcp-ready``."""
         token = _probing.set(timeout)
         try:
-            self._identity.ping(self)
+            with query_tags(READY_TAG):
+                self._identity.ping(self)
         finally:
             _probing.reset(token)
 
@@ -543,12 +644,14 @@ class TrinoClient:
         connection: Optional[tuple] = None,
         budget: float = 0.0,
         trace: Optional[dict[str, str]] = None,
+        session: Optional[TrinoSession] = None,
     ) -> tuple[Any, Optional[str]]:
         """A connection for one query run for ``user``, and the Trino user it sends (None:
         Trino names the user it authenticated). With a ``budget`` above 0, one request to
         Trino waits at most that budget, and the client makes only the attempts that fit in
         it: every attempt at a Trino that does not answer ends within the budget. ``trace``,
-        when given, holds the ``traceparent`` of the query's span, sent along."""
+        when given, holds the ``traceparent`` of the query's span, sent along; ``session``
+        bounds the exchanges (a plain one when None)."""
         cfg = self._config
         request_timeout, attempts = cfg.trino_request_timeout, _ATTEMPTS
         if budget > 0:
@@ -568,6 +671,11 @@ class TrinoClient:
             http_scheme=cfg.trino_http_scheme,
             auth=auth,
             verify=verify_setting(cfg),
+            http_session=session,
+            # The direct protocol only: every byte of an answer goes through the session.
+            encoding=None,
+            # Data comes as Trino writes it, not through Python's types, which lose some of it.
+            legacy_primitive_types=_data.get() is not None,
             request_timeout=request_timeout,
             max_attempts=attempts,
             source=cfg.trino_source or cfg.server_name,
@@ -597,10 +705,12 @@ class TrinoClient:
         limit: int,
         budget: float,
         call: Optional[ToolCall],
-        cancel: Optional[Cancellation] = None,
-        stopping: Optional[Cancellation] = None,
-    ) -> list:
-        """Execute and read up to ``limit`` rows, within ``budget`` seconds when above 0;
+        cancel: Optional[Cancellation],
+        stopping: Optional[Cancellation],
+        session: TrinoSession,
+    ) -> tuple[list, bool]:
+        """Execute and read up to ``limit`` rows, within ``budget`` seconds when above 0:
+        the rows, and whether reading stopped before them, the answer being full;
         ``call`` is the tool call whose deadline sets that budget, if it does.
 
         Past the budget there is no answer, however the query ended: cancelled while it ran
@@ -612,8 +722,7 @@ class TrinoClient:
         cancellation of the tool call the query runs for, stops it the same way: the server
         that stops cancels it so (`CallGate.cancel_all`)."""
         if budget <= 0 and cancel is None and stopping is None:
-            cursor.execute(sql, params)
-            return cursor.fetchmany(limit)
+            return self._read(cursor, sql, params, limit)
         expired, done, cancelled = threading.Event(), threading.Event(), threading.Event()
         executing = threading.Event()
 
@@ -622,11 +731,14 @@ class TrinoClient:
             # DELETE on the query: Trino stops it, the fetch below fails. A query not yet
             # named cannot be stopped: try again until it is, or until the statement is over,
             # which its POST and the client's retries bound.
+            # A cancel that fails is tried again, without the query: nothing more of it is read
+            # on this side, whatever becomes of it in Trino.
+            session.stop()
             while not done.is_set():
-                named = cursor.query_id is not None
-                cursor.cancel()
-                if named:
-                    return
+                if cursor.query_id is not None:
+                    return _cancelled_in_trino(cursor)
+                with contextlib.suppress(Exception):
+                    cursor.cancel()
                 done.wait(_RECANCEL_SECONDS)
 
         def over() -> TimeoutError:
@@ -666,11 +778,16 @@ class TrinoClient:
                 timer.cancel()
             raise QueryCancelled("the query was cancelled before it started")
         try:
-            cursor.execute(sql, params)
-            rows = [] if expired.is_set() else cursor.fetchmany(limit)
+            rows, full = self._read(cursor, sql, params, limit, expired)
         except Exception as exc:
             if expired.is_set():
                 raise stopped() from exc
+            if isinstance(exc, Stopped) or (
+                session.spent() and not isinstance(exc, trino.exceptions.TrinoQueryError)
+            ):
+                # The session saw the end of the budget just before the timer did.
+                _finish(cursor)
+                raise over() from exc
             raise
         finally:
             done.set()
@@ -678,10 +795,41 @@ class TrinoClient:
             if timer is not None:
                 timer.cancel()
         if expired.is_set():
-            with contextlib.suppress(Exception):
-                cursor.cancel()  # Trino has named the query by now: stop what is left of it
+            _finish(cursor)  # Trino has named the query by now: stop what is left of it
             raise stopped()
-        return rows
+        return rows, full
+
+    @staticmethod
+    def _read(
+        cursor: Any,
+        sql: str,
+        params: Any,
+        limit: int,
+        expired: Optional[threading.Event] = None,
+    ) -> tuple[list, bool]:
+        """Execute, then read up to ``limit`` rows, each brought down to what the answer can
+        show when it is data (`data_rows`); whether the answer was full before the rows ended."""
+        cursor.execute(sql, params)
+        if expired is not None and expired.is_set():
+            return [], False
+        data = _data.get()
+        if data is None:
+            return cursor.fetchmany(limit), False
+        columns = getattr(getattr(cursor, "_query", None), "columns", None)
+        decode = row_decoder(columns) if columns else list
+        # A text is cleaned in its first 4 * cell_chars + 1 characters; as much is kept.
+        room, size = 4 * data.cell_chars + 2, 0
+        rows: list[list] = []
+        while len(rows) < limit and (raw := cursor.fetchone()) is not None:
+            row = []
+            for cell in decode(raw):
+                kept, length = shortened(cell, room)
+                row.append(kept)
+                size += min(length, data.cell_chars)
+            rows.append(row)
+            if size > 4 * data.max_bytes:
+                return rows, len(rows) < limit
+        return rows, False
 
     def _run(
         self,
@@ -710,14 +858,13 @@ class TrinoClient:
         ):
             table = running.tables[0]
         with spans.trino_span(self._config, sql, table, traced=traced) as span:
-            rows, cursor = self._send(
+            rows, full, cursor = self._send(
                 sql, user, params, limit, budget, call, connection, cancel, span
             )
-        truncated = len(rows) > limit
+        truncated = full or len(rows) > limit
         if truncated:
             # The caller gets `limit` rows; the rest of the query is not left running.
-            with contextlib.suppress(Exception):
-                cursor.cancel()
+            _finish(cursor)
             rows = rows[:limit]
         columns = [d[0] for d in cursor.description] if cursor.description else []
         return {
@@ -738,13 +885,22 @@ class TrinoClient:
         connection: Optional[tuple],
         cancel: Optional[Cancellation],
         span: Optional[spans.TrinoSpan],
-    ) -> tuple[list, Any]:
-        """Send ``sql`` and read up to ``limit`` + 1 rows: the rows and the cursor. ``span``,
+    ) -> tuple[list, bool, Any]:
+        """Send ``sql`` and read up to ``limit`` + 1 rows: the rows, whether the answer was
+        full before them, and the cursor. ``span``,
         when given, sends Trino its ``traceparent`` and records how the query ended."""
         running = current_call()
         stopping = running.cancellation if running is not None else None
+        cfg = self._config
+        session = TrinoSession(
+            cfg.trino_http_scheme,
+            budget=budget,
+            max_page_bytes=cfg.trino_max_page_bytes,
+            cancel_seconds=cfg.trino_cancel_timeout,
+        )
+        session.verify = verify_setting(cfg)
         conn, sent = self._connect(
-            user, connection, budget, span.headers if span is not None else None
+            user, connection, budget, span.headers if span is not None else None, session
         )
         text = commented(self._config, sql)
         # The statement the tool noted for the caller is now the text sent, comment included.
@@ -754,11 +910,28 @@ class TrinoClient:
         rows: Optional[list] = None
         failure: Optional[BaseException] = None
         try:
-            rows = self._fetch(cursor, text, params, limit + 1, budget, call, cancel, stopping)
+            rows, full = self._fetch(
+                cursor, text, params, limit + 1, budget, call, cancel, stopping, session
+            )
+            state = str((getattr(cursor, "stats", None) or {}).get("state", ""))
+            if state in ("FAILED", "CANCELED"):
+                raise OSError(f"Trino ended the query ({state}) without saying why")
+            self.answered_at = time.monotonic()
         except BaseException as exc:
             failure = exc
+            if not isinstance(
+                exc, (trino.exceptions.TrinoQueryError, TimeoutError, QueryCancelled)
+            ):
+                _finish(cursor)  # what failed is the reading: Trino may still run the query
+            if isinstance(exc, json.JSONDecodeError):
+                raise ValueError(
+                    "Trino's answer holds a value this server cannot read (a text that is not "
+                    "valid Unicode, or a value nested too deeply): leave its column out, or ask "
+                    f"for a part of it. {exc.msg}"
+                ) from exc
             raise
         finally:
+            session.close()
             # The call's record keeps the id Trino gave the query, failed or not, and the
             # user Trino saw: the one sent, or, when none was (oauth2), the one it named.
             query_id = getattr(cursor, "query_id", None)
@@ -768,7 +941,7 @@ class TrinoClient:
             )
             if span is not None:
                 span.ended(query_id, None if rows is None else min(len(rows), limit), failure)
-        return rows, cursor
+        return rows, full, cursor
 
     def query(
         self,

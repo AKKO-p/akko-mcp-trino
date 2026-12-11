@@ -136,6 +136,22 @@ def test_health_fails_once_the_loop_of_the_tools_stops_beating():
     assert client.get("/health").status_code == 200, "a server that stops is not stalled"
 
 
+def test_ready_says_that_a_required_audit_cannot_be_written(caplog):
+    from starlette.testclient import TestClient
+
+    blocked = [True]
+
+    class _Trino:
+        def ping(self, timeout):
+            pass
+
+    client = TestClient(build_health_app(_Trino(), audit_blocked=lambda: blocked[0]))
+    assert client.get("/ready").json() == {"status": "error", "reason": "audit_unavailable"}
+    assert "the audit cannot be written" in caplog.text
+    blocked[0] = False
+    assert client.get("/ready").status_code == 200
+
+
 def test_the_app_beats_while_it_lives(monkeypatch):
     from starlette.applications import Starlette
     from starlette.testclient import TestClient

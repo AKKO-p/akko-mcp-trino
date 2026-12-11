@@ -121,6 +121,12 @@ server:
   # the top level: what a cluster's log collector reads without a parser). Every audit line
   # says when it was written (ts, UTC) in both. `json` is advised in production.
   logFormat: text
+  # Refuse every tool call while the audit cannot be written, and send no answer before its
+  # audit line is (MCP_AUDIT_REQUIRED). false serves the calls and lets the lines wait.
+  auditRequired: false
+  # The `refused` lines of one reason and one caller written a minute; one line counts the
+  # others (MCP_AUDIT_REFUSALS_PER_MINUTE, 600; 0 writes every one).
+  auditRefusalsPerMinute: null
   # The proxies in front of the pods (the ingress controller, the router), as CIDR or
   # addresses (MCP_TRUSTED_PROXIES): the audit reads the client's address from their
   # X-Forwarded-For, and from nobody else's. Empty, the default: the address of the peer.
@@ -166,6 +172,8 @@ trino:
   source: null                 # TRINO_SOURCE (the server name)
   queryTimeoutSeconds: null    # TRINO_QUERY_TIMEOUT_SECONDS (60)
   requestTimeoutSeconds: null  # TRINO_REQUEST_TIMEOUT_SECONDS (30)
+  cancelTimeoutSeconds: null  # TRINO_CANCEL_TIMEOUT_SECONDS (2), one cancel of a query
+  maxPageBytes: null  # TRINO_MAX_PAGE_BYTES (33554432), what one page of an answer may weigh
   # `jwt` only: the exchange of the caller's token for a token issued for Trino (RFC 8693).
   tokenExchange:
     # The provider's token endpoint, https only (TRINO_TOKEN_EXCHANGE_URL).
@@ -251,9 +259,12 @@ limits:
   rateLimitClientPerMinute: null
   rateLimitClientBurst: null
   # /ready: the most seconds it waits for Trino (MCP_READY_TIMEOUT_SECONDS, 3), under
-  # readinessProbe.timeoutSeconds, and how long its answer is kept (MCP_READY_CACHE_SECONDS, 5).
+  # readinessProbe.timeoutSeconds, and how long its answer is kept: a failure
+  # (MCP_READY_CACHE_SECONDS, 5), and a success (MCP_READY_KEEP_SECONDS, 60), so that a Trino that
+  # answers receives one SELECT 1 a minute from each pod.
   readyTimeoutSeconds: null
   readyCacheSeconds: null
+  readyKeepSeconds: null
 
 # Read commands the allow-list refuses, opened one by one (MCP_EXTRA_READ_COMMANDS).
 # Some reads, such as SHOW STATS or EXPLAIN, can show facts beyond a row filter or a

@@ -39,6 +39,10 @@ class _Cursor:
         _event(trino=sql, user=self._user, subject=current_subject(), bound=BOUND.get())
         self._rows = [("alice",)] if sql == "SELECT current_user" else [(1,)]
 
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
+
     def fetchmany(self, n):
         return self._rows[:n]
 

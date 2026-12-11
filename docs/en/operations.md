@@ -131,7 +131,8 @@ still says when it was written. A later minor release may make `json` the defaul
 `ERROR`. The audit does not depend on it: `mcp.audit` has a handler of its own, at `INFO`, and
 does not go through the root logger, so that `WARNING` or `ERROR` never drops an audit line, and
 a line is written once whatever the level. A line the server fails to write to stderr is
-counted in `mcp_trino_audit_write_failures_total`; with `seq`, a store sees both the lines lost
+counted in `mcp_trino_audit_write_failures_total` and tried again (see
+[When the log output breaks](#when-the-log-output-breaks)); with `seq`, a store sees both the lines lost
 on the way and those never written.
 
 No level writes a statement, a token or a value read: the server's own lines never carry them,
@@ -242,6 +243,7 @@ An example line, a request without a token, the fifth line of its process:
 | `status` | the HTTP status of the answer; `0` over stdio, and for a tool call refused by the server's limits, which is answered within MCP |
 | `tool` | only for a tool call refused by the server's limits: the tool asked for |
 | `client_ip` | as for a call |
+| `repeated`, `since`, `client_ips`, `client_ips_cut` | only on the line that counts refusals not written one by one (below) |
 | `audit_version`, `instance`, `seq`, `transport` | as for a call: a refusal takes its number in the same sequence |
 | `subject`, `client_id` | those of a token that was verified (a refusal after the token, by an extension or by the transport); empty otherwise. A token the server could not verify names nobody, and none of its claims is written |
 
@@ -266,7 +268,15 @@ An example line, a request without a token, the fifth line of its process:
 | `not_found` | 404 | a path the server does not serve |
 | `bad_request`, `method_not_allowed`, `not_acceptable`, `unsupported_media_type`, `conflict` | 400, 405, 406, 415, 409 | what the MCP transport refuses: an unreadable body, a method, an `Accept` or a `Content-Type` it does not serve |
 | `busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS`; the agent receives a tool error of `kind` `busy` |
+| `audit_unavailable` | 0 | a tool call while the audit cannot be written, with `MCP_AUDIT_REQUIRED=true` |
 | `rate_limited` | 0 | a tool call past the caller's or the application's rate (`MCP_RATE_LIMIT_*`); the agent receives a tool error of `kind` `rate_limited` with `retry_after_seconds` |
+
+One reason and one verified caller write at most `MCP_AUDIT_REFUSALS_PER_MINUTE` (600) lines a
+minute; the requests without a verified caller count together. The others of that minute are
+counted in one `refused` line, written at its end or at the stop: `repeated` says how many,
+`since` from when, `client_ips` the first 20 addresses they came from and `client_ips_cut` how
+many more requests came from others; `request_id`, `client_ip` and `tool` are then empty or
+absent. `seq` has no gap: a refusal counted takes no number. The metric counts every one of them.
 
 The refusals at the door also carry `X-Reason` for the client (`unauthenticated` for the core's,
 the extension's reason otherwise); the audit's `reason` is finer. A tool that refuses a statement
@@ -286,7 +296,7 @@ the line before the stop. Example lines, a jwt server that answered four calls a
 request, stopped by SIGTERM:
 
 ```json
-{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"audit_required":false,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
 {"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
 ```
 
@@ -297,7 +307,7 @@ Started again with `TRINO_MAX_ROWS=7`, the next process writes `instance` `6f18a
 |---|---|
 | `version`, `build` | the package's version, and the commit the image was built from; `build` is empty outside an image, or when the build did not pass `BUILD_COMMIT` |
 | `python`, `mcp_sdk`, `trino_client` | the versions of Python, of the MCP SDK and of the Trino client |
-| `identity_mode`, `auth_required`, `trusted_proxies` | the identity mode, whether a token is required, how many networks `MCP_TRUSTED_PROXIES` lists |
+| `identity_mode`, `auth_required`, `audit_required`, `trusted_proxies` | the identity mode, whether a token is required, whether the audit is (`MCP_AUDIT_REQUIRED`, since 0.10.1), how many networks `MCP_TRUSTED_PROXIES` lists |
 | `extensions`, `tools` | the extensions loaded, the tools exposed (a plugin's included) |
 | `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, the two rates per minute |
 | `trino` | `address`, `catalog`, `source`, and `tls_verify`: `system`, `ca` (a bundle the configuration names, never its path) or `off` |
@@ -501,14 +511,40 @@ a span to the audit line, which has them. No metric goes through OpenTelemetry: 
 that sets the OpenTelemetry variables on every pod) would stop the MCP SDK at its first import.
 The server drops that variable before, says so at start and in `--check`, and goes on.
 
+### When the log output breaks
+
+The server writes its lines to stderr and keeps none: where they go, and for how long, is the
+platform's. A pod's own log is short-lived: the kubelet rotates it by size (10 MiB, five files by
+default) and it goes with the pod. Without a collector there is no durable audit.
+
+stderr is a pipe that the container runtime, or the host over stdio, reads. When it is no longer
+read (a node whose disk is full, a runtime that stalls), the pipe fills. One thread of the server
+writes every line, so no call ever waits for it:
+
+| What happens | `MCP_AUDIT_REQUIRED=false` (the default) | `MCP_AUDIT_REQUIRED=true` |
+|---|---|---|
+| nobody reads stderr | the calls are served; up to 8 MiB of lines wait, written in order once stderr is read again | within 5 seconds, every call is refused `audit_unavailable`, nothing reaches Trino, `/ready` answers 503 |
+| a write fails (disk full, stderr closed) | the same; the line is tried again every second | the same, at once |
+| more than 8 MiB wait | the next lines are lost, counted in `mcp_trino_audit_lines_dropped_total`, and their `seq` is missing | no call runs, so none is lost |
+| stderr works again | nothing to do | the calls are served again, with no restart |
+
+`/health` stays 200 in both cases: restarting the pod would not make its log read. With
+`true`, what is guaranteed is that the line of an answer was handed to the platform; that the
+collector kept it is the collector's to guarantee. The line of an answer withheld is written
+once it can be, and says that the call ran. Alert on `mcp_trino_audit_stalled`, 1 while the audit
+cannot be written.
+
 ## Health and metrics
 
 These endpoints exist over the HTTP transports only, on the health port.
 
+- `/health` says whether the server still answers: it watches the event loop that serves the
+  tools, and answers `503` with `{"status": "error", "reason": "stalled"}` once that loop has not
+  run for 30 seconds, so that Kubernetes restarts a pod that would answer nobody.
 - `/health` never touches Trino, so a liveness probe cannot kill the server because Trino is slow.
   Nothing `/ready` does blocks it: the readiness probe runs in a thread of its own, one at a
-  time, waited for `MCP_READY_TIMEOUT_SECONDS` (3) at most, and its answer is kept
-  `MCP_READY_CACHE_SECONDS` (5). A Trino that accepts connections and never answers makes the
+  time, waited for `MCP_READY_TIMEOUT_SECONDS` (3) at most, and a failure is kept
+  `MCP_READY_CACHE_SECONDS` (5), a success `MCP_READY_KEEP_SECONDS` (60). A Trino that accepts connections and never answers makes the
   pods not ready (`trino_timeout`), never restarted.
 - What `/ready` checks depends on the identity mode: in `jwt` mode, Trino's public `/v1/info`; in
   `impersonation` and `service` modes, a bounded `SELECT 1` as `TRINO_USER`, impersonating no
@@ -518,7 +554,8 @@ These endpoints exist over the HTTP transports only, on the health port.
   `trino_unavailable` (an HTTP 502, 503 or 504, or `/v1/info` not answering 200),
   `trino_auth_failed`, `trino_permission_denied`, `trino_query_failed`, `trino_http_error`,
   `trino_tls_failed`, `trino_timeout`, `trino_unreachable` (a name that does not resolve, a
-  connection refused), `identity_refused` or `trino_error`. The exception goes to the server's
+  connection refused), `identity_refused` or `trino_error`; and `audit_unavailable`, with
+  `MCP_AUDIT_REQUIRED=true`, while the audit cannot be written. The exception goes to the server's
   log once each time the reason changes, and so does the return to ready:
 
   ```json
@@ -550,8 +587,9 @@ These endpoints exist over the HTTP transports only, on the health port.
   OpenTelemetry conventions for MCP advise) and `mcp_trino_tool_call_rows` by `tool` (1, 10, 100,
   1 000, 10 000). `tool` is a tool the server exposed at start, a plugin's included, or `other`.
   `mcp_trino_audit_lines_total` counts the audit lines by `event` (`tool_call`, `refused`,
-  `server_start`, `server_stop`), `mcp_trino_audit_write_failures_total` those the server failed
-  to write, and `mcp_trino_build_info` is 1 with the `version`, `identity_mode` and `transport`
+  `server_start`, `server_stop`), `mcp_trino_audit_write_failures_total` those whose first
+  write failed, `mcp_trino_audit_lines_dropped_total` those lost, `mcp_trino_audit_stalled` is 1
+  while the audit cannot be written, and `mcp_trino_build_info` is 1 with the `version`, `identity_mode` and `transport`
   of the process. No label names a caller, an application, a table or an error of Trino: per
   caller, read the audit lines in the SIEM.
 

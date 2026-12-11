@@ -273,6 +273,8 @@ PodDisruptionBudget and the anti-affinity.
 | `server.name` | name announced to hosts (`MCP_SERVER_NAME`) | the server's |
 | `server.toolPlugins`, `server.extensions` | plugins and extensions installed in the image (`MCP_TOOL_PLUGINS`, `MCP_EXTENSIONS`) | `[]` |
 | `server.logFormat` | the log lines, `text` or `json` (`MCP_LOG_FORMAT`); `json` is advised in production, see [Audit and logs](../../docs/en/operations.md#audit-and-logs) | `text` |
+| `server.auditRequired` | refuse every tool call while the audit cannot be written, and send no answer before its audit line is (`MCP_AUDIT_REQUIRED`), see [When the log output breaks](../../docs/en/operations.md#when-the-log-output-breaks) | `false` |
+| `server.auditRefusalsPerMinute` | the `refused` lines of one reason and one caller written a minute, the others counted in one line (`MCP_AUDIT_REFUSALS_PER_MINUTE`) | the server's (600) |
 | `server.trustedProxies` | the proxies (CIDR or addresses) whose `X-Forwarded-For` gives the client's address in the audit (`MCP_TRUSTED_PROXIES`) | `[]` |
 | `server.statelessHttp` | streamable HTTP without a session, so any replica answers any client (`MCP_STATELESS_HTTP`); with `false` and more than one replica, NOTES warns unless `service.sessionAffinity` is `ClientIP` | `true` |
 | `trino.host`, `trino.port` | the coordinator (`TRINO_HOST`, `TRINO_PORT`) | required, `8443` |
@@ -284,7 +286,7 @@ PodDisruptionBudget and the anti-affinity.
 | `trino.clientCertificate.secretName`, `certKey`, `keyKey` | the certificate's Secret and keys (`TRINO_CLIENT_CERT`, `TRINO_CLIENT_KEY`) | `""`, `tls.crt`, `tls.key` |
 | `trino.verify` | verify Trino's TLS (`TRINO_VERIFY`); with `ca` set, against that bundle | `true` |
 | `trino.readOnly` | refuse writes (`TRINO_READ_ONLY`) | `true` |
-| `trino.maxRows`, `trino.source`, `trino.queryTimeoutSeconds`, `trino.requestTimeoutSeconds` | `TRINO_MAX_ROWS`, `TRINO_SOURCE`, `TRINO_QUERY_TIMEOUT_SECONDS`, `TRINO_REQUEST_TIMEOUT_SECONDS`; `null` keeps the server's default | `null` |
+| `trino.maxRows`, `trino.source`, `trino.queryTimeoutSeconds`, `trino.requestTimeoutSeconds`, `trino.cancelTimeoutSeconds`, `trino.maxPageBytes` | `TRINO_MAX_ROWS`, `TRINO_SOURCE`, `TRINO_QUERY_TIMEOUT_SECONDS`, `TRINO_REQUEST_TIMEOUT_SECONDS`, `TRINO_CANCEL_TIMEOUT_SECONDS`, `TRINO_MAX_PAGE_BYTES`; `null` keeps the server's default | `null` |
 | `trino.tokenExchange.url`, `clientId`, `audience`, `scope`, `verify` | `jwt`: the token exchange (`TRINO_TOKEN_EXCHANGE_*`) | required, required, required, `""`, `true` |
 | `auth.enabled`, `auth.required` | the door (`MCP_AUTH_ENABLED`, `MCP_AUTH_REQUIRED`) | `true`, `true` |
 | `auth.acknowledgeNoAuth`, `auth.acknowledgeInsecureJwks` | deprecated, without effect | `false` |

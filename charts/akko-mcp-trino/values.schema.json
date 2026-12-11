@@ -198,6 +198,17 @@
             "json"
           ]
         },
+        "auditRequired": {
+          "type": "boolean",
+          "description": "MCP_AUDIT_REQUIRED: no tool call is served unless its audit line is written."
+        },
+        "auditRefusalsPerMinute": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "trustedProxies": {
           "type": "array",
           "items": {
@@ -297,6 +308,20 @@
             "null"
           ],
           "minimum": 0
+        },
+        "cancelTimeoutSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "maxPageBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 2097152
         },
         "requestTimeoutSeconds": {
           "type": [
@@ -598,6 +623,13 @@
             "null"
           ],
           "exclusiveMinimum": 0
+        },
+        "readyKeepSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "readyCacheSeconds": {
           "type": [

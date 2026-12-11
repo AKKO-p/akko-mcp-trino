@@ -15,9 +15,10 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_AUDIT_REFUSALS_PER_MINUTE
+from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_REFUSALS_PER_MINUTE
 from .parse_pool import DEFAULT_PARSE_SECONDS, DEFAULT_PARSE_WORKERS
 from .sql_guard import governed_catalog, parse_extra_reads, validate_identifier
+from .trino_session import DEFAULT_CANCEL_SECONDS, DEFAULT_MAX_PAGE_BYTES
 
 # The token signature algorithms the server may accept: public-key ones only, verified
 # against the issuer's JWKS.
@@ -196,6 +197,7 @@ MAX_MAX_CONCURRENT_CALLS = 1024
 # how long its answer is kept, so that frequent probes do not each reach Trino.
 DEFAULT_READY_TIMEOUT_SECONDS = 3.0
 DEFAULT_READY_CACHE_SECONDS = 5.0
+DEFAULT_READY_KEEP_SECONDS = 60.0
 # The rate limits of tool calls, per process: a bucket of BURST calls, refilled at PER_MINUTE
 # calls a minute, for each caller and for each client application; a PER_MINUTE of 0 turns one
 # off. The caller's limit is on by default and wide (10 calls a second, 60 at once): an agent
@@ -224,6 +226,8 @@ MAX_SQL_PARSE_SECONDS = 300
 DEFAULT_MAX_RESULT_BYTES = 1048576
 MIN_MAX_RESULT_BYTES = 1000
 DEFAULT_MAX_CELL_CHARS = 4000
+# Trino fills its pages up to 1 MB as asked: below twice that, ordinary answers would fail.
+MIN_MAX_PAGE_BYTES = 2 * 1024 * 1024
 DEFAULT_COMMENT_CHARS = 1000
 # The least MCP_CONTEXT_RESERVE_SECONDS a server with a context provider accepts. Past its
 # deadline, the chain waits up to 0.25 s for a provider to hand back control (its
@@ -319,6 +323,10 @@ class Config:
     trino_http_scheme: str = "http"
     trino_verify: str = "true"  # true, false, or a path to a CA bundle
     trino_request_timeout: float = 30.0
+    # How long one cancel of a query is waited for, and the most bytes of one page of an answer,
+    # decompressed (see trino_session).
+    trino_cancel_timeout: float = DEFAULT_CANCEL_SECONDS
+    trino_max_page_bytes: int = DEFAULT_MAX_PAGE_BYTES
     # Name the server gives Trino as the query source (X-Trino-Source); empty =
     # the server name, so an operator tells this server's queries apart in Trino's log.
     trino_source: str = ""
@@ -434,7 +442,7 @@ class Config:
     audit_max_names: int = DEFAULT_AUDIT_MAX_NAMES
     # The refused lines of one reason and caller written a minute; one line counts the others.
     # 0 writes each of them.
-    audit_refusals_per_minute: int = DEFAULT_AUDIT_REFUSALS_PER_MINUTE
+    audit_refusals_per_minute: int = DEFAULT_REFUSALS_PER_MINUTE
     # Whether a tool call is refused while the audit cannot be written, and an answer withheld
     # until its audit line is.
     audit_required: bool = False
@@ -522,6 +530,9 @@ class Config:
     # /ready: the longest it waits for Trino, and how long its answer is kept.
     ready_timeout_seconds: float = DEFAULT_READY_TIMEOUT_SECONDS
     ready_cache_seconds: float = DEFAULT_READY_CACHE_SECONDS
+    # How long "ready" is kept (a failure is kept ready_cache_seconds only); nothing is kept
+    # when ready_cache_seconds is 0.
+    ready_keep_seconds: float = DEFAULT_READY_KEEP_SECONDS
     # The rate limits of tool calls in this process, per caller and per client application:
     # calls a minute (0: no limit) and the calls a burst may make at once.
     rate_limit_caller_per_minute: int = DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE
@@ -664,6 +675,11 @@ class Config:
                 f"MCP_MAX_RESULT_BYTES={self.max_result_bytes}: an answer must be allowed "
                 f"{MIN_MAX_RESULT_BYTES} bytes or more"
             )
+        if self.trino_max_page_bytes < MIN_MAX_PAGE_BYTES:
+            found.append(
+                f"TRINO_MAX_PAGE_BYTES={self.trino_max_page_bytes}: a page of Trino's answer "
+                f"must be allowed {MIN_MAX_PAGE_BYTES} bytes or more"
+            )
         for name, count in (
             ("MCP_MAX_CELL_CHARS", self.max_cell_chars),
             ("MCP_COMMENT_CHARS", self.comment_chars),
@@ -800,6 +816,7 @@ class Config:
         found = []
         for name, value in (
             ("TRINO_REQUEST_TIMEOUT_SECONDS", self.trino_request_timeout),
+            ("TRINO_CANCEL_TIMEOUT_SECONDS", self.trino_cancel_timeout),
             ("TRINO_QUERY_TIMEOUT_SECONDS", self.query_timeout_seconds),
             ("MCP_CALL_TIMEOUT_SECONDS", self.call_timeout_seconds),
             ("MCP_SEARCH_RESERVE_SECONDS", self.search_reserve_seconds),
@@ -814,10 +831,16 @@ class Config:
             ("MCP_JWKS_MIN_REFRESH_SECONDS", self.jwks_min_refresh_seconds),
             ("MCP_READY_TIMEOUT_SECONDS", self.ready_timeout_seconds),
             ("MCP_READY_CACHE_SECONDS", self.ready_cache_seconds),
+            ("MCP_READY_KEEP_SECONDS", self.ready_keep_seconds),
         ):
             # nan passes every comparison as false, so it would escape every bound below.
             if not math.isfinite(value):
                 found.append(f"{name}={value}: a number of seconds is a finite number")
+        if not self.trino_cancel_timeout > 0:
+            found.append(
+                f"TRINO_CANCEL_TIMEOUT_SECONDS={self.trino_cancel_timeout:g}: "
+                "the cancel of a query needs more than 0 seconds"
+            )
         if not self.jwks_timeout_seconds > 0:
             found.append(
                 f"MCP_JWKS_TIMEOUT_SECONDS={self.jwks_timeout_seconds:g}: "
@@ -863,6 +886,11 @@ class Config:
             found.append(
                 f"MCP_READY_CACHE_SECONDS={self.ready_cache_seconds:g}: "
                 "an answer is kept 0 seconds (not kept) or more"
+            )
+        if not self.ready_keep_seconds >= 0:
+            found.append(
+                f"MCP_READY_KEEP_SECONDS={self.ready_keep_seconds:g}: "
+                "a ready answer is kept 0 seconds (as long as any other) or more"
             )
         for scope, per_minute, burst in (
             ("CALLER", self.rate_limit_caller_per_minute, self.rate_limit_caller_burst),
@@ -1111,6 +1139,12 @@ class Config:
             trino_http_scheme=os.environ.get("TRINO_HTTP_SCHEME", "http").lower(),
             trino_verify=os.environ.get("TRINO_VERIFY", "true"),
             trino_request_timeout=float(os.environ.get("TRINO_REQUEST_TIMEOUT_SECONDS", "30")),
+            trino_cancel_timeout=float(
+                os.environ.get("TRINO_CANCEL_TIMEOUT_SECONDS", str(DEFAULT_CANCEL_SECONDS))
+            ),
+            trino_max_page_bytes=int(
+                os.environ.get("TRINO_MAX_PAGE_BYTES", str(DEFAULT_MAX_PAGE_BYTES))
+            ),
             trino_source=os.environ.get("TRINO_SOURCE", ""),
             trino_trace_token=os.environ.get("TRINO_TRACE_TOKEN", "request_id").strip().lower(),
             trino_client_info=os.environ.get("TRINO_CLIENT_INFO", "on").strip().lower(),
@@ -1182,9 +1216,7 @@ class Config:
                 os.environ.get("MCP_AUDIT_MAX_NAMES", str(DEFAULT_AUDIT_MAX_NAMES))
             ),
             audit_refusals_per_minute=int(
-                os.environ.get(
-                    "MCP_AUDIT_REFUSALS_PER_MINUTE", str(DEFAULT_AUDIT_REFUSALS_PER_MINUTE)
-                )
+                os.environ.get("MCP_AUDIT_REFUSALS_PER_MINUTE", str(DEFAULT_REFUSALS_PER_MINUTE))
             ),
             audit_required=read_flag(
                 "MCP_AUDIT_REQUIRED", os.environ.get("MCP_AUDIT_REQUIRED"), False, invalid
@@ -1276,6 +1308,9 @@ class Config:
             ),
             ready_timeout_seconds=float(
                 os.environ.get("MCP_READY_TIMEOUT_SECONDS", str(DEFAULT_READY_TIMEOUT_SECONDS))
+            ),
+            ready_keep_seconds=float(
+                os.environ.get("MCP_READY_KEEP_SECONDS", str(DEFAULT_READY_KEEP_SECONDS))
             ),
             ready_cache_seconds=float(
                 os.environ.get("MCP_READY_CACHE_SECONDS", str(DEFAULT_READY_CACHE_SECONDS))

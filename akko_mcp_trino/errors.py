@@ -2,7 +2,7 @@
 
 Every error a tool answers is ``{"error": message, "kind": …}``, plus ``identifier``
 when Trino names the column, table, schema or catalog it could not resolve. The
-message is Trino's, whole; the kind is what an agent can act on:
+message is Trino's, cut past `MAX_ERROR_CHARS` characters; the kind is what an agent can act on:
 
 * a Trino user error keeps a kind of its own (``syntax``, ``column``, ``table``,
   ``schema``, ``catalog``, ``permission``, ``function``, ``type``) or ``other``;
@@ -25,7 +25,7 @@ The audit is not affected: it keeps ``akko_mcp_trino.audit.error_code``.
 import re
 from typing import Any, Mapping
 
-from trino.exceptions import HttpError, TrinoConnectionError
+from trino.exceptions import HttpError, OperationalError
 
 INVALID_ARGUMENT = "invalid_argument"
 READ_ONLY = "read_only"
@@ -56,7 +56,10 @@ ERROR_KINDS: Mapping[str, str] = {
     "INVALID_LITERAL": "type",
 }
 _NAMED = re.compile(r"\b(column|table|schema|catalog) '([^']+)'", re.I)
-_CONNECTION_ERRORS = (OSError, HttpError, TrinoConnectionError)
+# A message longer than this is no explanation: the page of a proxy, or a statement written back.
+MAX_ERROR_CHARS = 8000
+# The Trino client raises an HTTP error as it is or as an OperationalError, as it reads a row.
+_CONNECTION_ERRORS = (OSError, HttpError, OperationalError)
 # The kinds of an error on a metadata view that its access control can be the cause of.
 VIEW_REFUSED = (PERMISSION, "catalog", "table")
 METADATA_VIEWS_HINT = (
@@ -67,8 +70,12 @@ METADATA_VIEWS_HINT = (
 
 def explain_error(exc: BaseException) -> dict:
     """``{"error", "kind"}`` for ``exc``, plus ``"identifier"`` when Trino names the object
-    its kind is about. ``error`` is the exception's message, whole."""
-    out: dict[str, Any] = {"error": str(exc)}
+    its kind is about. ``error`` is the exception's message, cut past `MAX_ERROR_CHARS`
+    characters, and then says so."""
+    message = str(exc)
+    if len(message) > MAX_ERROR_CHARS:
+        message = message[:MAX_ERROR_CHARS] + "... (message cut)"
+    out: dict[str, Any] = {"error": message}
     name = getattr(exc, "error_name", None)
     if isinstance(exc, TimeoutError):  # CallTimeout is one
         out["kind"] = TIME_BUDGET

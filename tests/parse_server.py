@@ -23,6 +23,10 @@ class _Cursor:
     def execute(self, sql, params=None):
         pass
 
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
+
     def fetchmany(self, n):
         return [(1,)][:n]
 

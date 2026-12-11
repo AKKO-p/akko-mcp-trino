@@ -124,7 +124,7 @@ from .sql_guard import (
     tables_for_column,
     validate_identifier,
 )
-from .trino_client import TrinoClient, every_row, gate_runner, query_tags
+from .trino_client import TrinoClient, data_rows, every_row, gate_runner, query_tags
 
 MAX_SAMPLE_ROWS = 20
 # The most tables of the agent's statement the advice on an unknown column checks, each by
@@ -1603,10 +1603,15 @@ def register_query_tools(
             described = run(f"DESCRIBE {target}", row_limit=end)
             listed = described["rows"][:end]
             more = was_cut(described) or len(described["rows"]) > end
-            rows, comments_cut = [], []
+            rows, comments_cut, types_cut = [], [], []
             for described_row in listed[start:end]:
                 # Column 4 of DESCRIBE is the comment, text the data's owners wrote.
                 row = list(described_row)
+                if len(row) > 1:
+                    # A row type of thousands of fields is data's size, not a type to read.
+                    row[1], type_cut = _cut(row[1], max_cell_chars)
+                    if type_cut:
+                        types_cut.append(str(row[0]))
                 if len(row) > 3:
                     row[3], comment_cut = clean_comment(row[3], comment_chars)
                     if comment_cut:
@@ -1624,6 +1629,8 @@ def register_query_tools(
             }
             if comments_cut:
                 out["comments_cut"] = comments_cut
+            if types_cut:
+                out["types_cut"] = types_cut
             # Only a first page that holds every column describes all of the table; a page
             # past the last column is not truncated, and describes none of it.
             complete = start == 0 and not more
@@ -1640,7 +1647,8 @@ def register_query_tools(
                 # Rows of data are read: the audit line names that statement and its rows.
                 statement = f"SELECT * FROM {target} LIMIT {n}"
                 note(sql=statement)
-                sample = run(statement)
+                with data_rows(max_cell_chars, max_result_bytes):
+                    sample = run(statement)
                 # Data, as in execute_query: its cells and its size are bounded the same way,
                 # and the audit notes the rows served and why they were cut.
                 bounded = bound_result(
@@ -1891,7 +1899,8 @@ def register_query_tools(
             )
         note(sql=sql, tables=parsed.tables)
         try:
-            res = run(sql, max_rows=int(max_rows))
+            with data_rows(max_cell_chars, max_result_bytes):
+                res = run(sql, max_rows=int(max_rows))
         except Exception as e:  # noqa: BLE001 - surface the error to the agent
             return error_reply(e, parsed, advice_visible)
         bounded = bound_result(res, max_cell_chars, max_result_bytes, clean_cells=clean_cells)
