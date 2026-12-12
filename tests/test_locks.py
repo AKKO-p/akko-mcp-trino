@@ -811,3 +811,22 @@ def test_the_release_publishes_the_chart_signed_with_its_checksum() -> None:
     # and its signed build provenance, attached to the OCI artifact.
     assert "subject-digest: ${{ steps.push.outputs.digest }}" in publish
     assert "push-to-registry: true" in publish
+
+
+def test_a_step_that_pipes_into_tee_fails_with_the_command_it_pipes() -> None:
+    """GitHub runs a step with ``bash -e`` and no pipefail unless ``shell: bash`` is set: piped
+    into ``tee``, a scan that finds a vulnerability or a push that fails would pass."""
+    bash = re.compile(r"^(\s*)defaults:\n\1  run:\n\1    shell: bash$", re.M)
+    for path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+        lines = path.read_text().splitlines()
+        for number, line in enumerate(lines):
+            if "| tee" not in line:
+                continue
+            job = max(i for i in range(number) if re.match(r"^  [A-Za-z0-9_-]+:$", lines[i]))
+            step = max(i for i in range(number) if re.match(r"^\s*- ", lines[i]))
+            covered = (
+                any(m.group(1) == "" for m in bash.finditer("\n".join(lines)))
+                or bash.search("\n".join(lines[job:number]))
+                or "set -o pipefail" in "\n".join(lines[step:number])
+            )
+            assert covered, f"{path.name}:{number + 1}: a pipe into tee without pipefail"

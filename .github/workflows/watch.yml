@@ -10,6 +10,10 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+# bash -eo pipefail: a finding fails the step even when its output goes through tee.
+defaults:
+  run:
+    shell: bash
 jobs:
   locks:
     runs-on: ubuntu-latest
