@@ -19,6 +19,10 @@ its protected resource metadata (RFC 9728) and points to it in the challenge of
 a 401, as the MCP authorization specification asks. An extension's documents
 and challenges take precedence over the core's.
 
+An MCP session (``sse``, or ``MCP_STATELESS_HTTP=false``) belongs to the verified caller that
+opened it: the guard names the caller to the SDK (``scope["user"]``, see `session_owner`), which
+answers anyone else as if the session did not exist.
+
 The digest of the MCP session a request names (``Mcp-Session-Id``, or the ``session_id`` of
 an SSE message) is bound for the audit line of its tool call, never the id itself.
 
@@ -54,6 +58,8 @@ import uuid
 from typing import Any, Mapping, Sequence
 from urllib.parse import parse_qs, urlsplit
 
+from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
+from mcp.server.auth.provider import AccessToken
 from starlette.responses import JSONResponse
 
 from .audit import (
@@ -102,6 +108,7 @@ TRANSPORT_REFUSALS = {
     403: "origin_not_allowed",
     405: "method_not_allowed",
     406: "not_acceptable",
+    408: "request_body_timeout",
     409: "conflict",
     413: "payload_too_large",
     415: "unsupported_media_type",
@@ -196,6 +203,14 @@ def session_id_of(scope: Mapping[str, Any], headers: Mapping[str, str]) -> str:
     return query.get("session_id", [""])[0]
 
 
+def session_owner(principal: Principal) -> AuthenticatedUser:
+    """The verified caller as the SDK compares it with the one that opened a session: the
+    subject and its application, the same when the token is renewed, and never the token."""
+    return AuthenticatedUser(
+        AccessToken(token="", client_id=principal.client_id, scopes=[], subject=principal.subject)
+    )
+
+
 def _request_id(sent: str | None) -> str:
     """The edge's id when it is a plain token, a fresh one otherwise."""
     return sent if sent and _REQUEST_ID_RE.match(sent) else uuid.uuid4().hex
@@ -283,9 +298,13 @@ class AuthIdentityMiddleware:
 
     async def _verdict(self, headers: Mapping[str, str], bearer: str | None) -> TokenVerdict:
         """The verification of the request's token, in a worker thread, with the reason of a
-        refusal: the provider's when it says it (``check``), ``invalid_token`` otherwise."""
+        refusal: the provider's when it says it (``check``), ``invalid_token`` otherwise. A
+        provider that may wait for a network read does it in the event loop (``check_async``)."""
         if self._auth is None:
             return TokenVerdict(None)
+        check_async = getattr(self._auth, "check_async", None)
+        if check_async is not None:
+            return await check_async(headers)
         check = getattr(self._auth, "check", None)
         if check is not None:
             return await asyncio.to_thread(check, headers)
@@ -322,8 +341,8 @@ class AuthIdentityMiddleware:
                 await self._refuse(refusal, scope, receive, send, refusal_reason(refusal.reason))
                 return
 
-        # Verification may read the issuer's JWKS over the network: it runs in a worker
-        # thread, so a slow or unreachable identity provider never stalls the event loop.
+        # Verification may read the issuer's JWKS over the network: never in the event loop,
+        # so a slow or unreachable identity provider never stalls it.
         verdict = await self._verdict(headers, bearer)
         principal = verdict.principal
         if self._require and principal is None:
@@ -351,6 +370,9 @@ class AuthIdentityMiddleware:
                 await self._refuse(refusal, scope, receive, send, reason, principal)
                 return
 
+        if principal is not None:
+            # The SDK binds an MCP session to the user of the request that opened it.
+            scope = {**scope, "user": session_owner(principal)}
         token = set_current_principal(principal)
         # The bearer is bound only once verified: an unverified one never reaches Trino.
         bearer_token = set_current_bearer(bearer if principal is not None else None)

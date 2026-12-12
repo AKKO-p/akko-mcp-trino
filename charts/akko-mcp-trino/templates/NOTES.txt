@@ -23,6 +23,10 @@ WARNING: the Ingress has no TLS: terminate it in front, or tokens cross the netw
 WARNING: service mode. Every query runs as {{ .Values.trino.user }}, whoever calls.
 {{- end }}
 
+AUDIT: the pods write it to their log and store nothing (no volume). A pod's log is rotated by size
+and goes with the pod: to keep the audit, the cluster's log collector must send this namespace's
+logs to a store of yours, the lines of the logger mcp.audit.{{ if ne .Values.server.logFormat "json" }} Set server.logFormat=json for it.{{ end }}
+
 1. Wait for the pods to be ready (/ready reaches Trino):
 
   kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ $fullName }}

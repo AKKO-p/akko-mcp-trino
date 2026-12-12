@@ -189,6 +189,7 @@ def _server(trino_port: int, **settings: str) -> tuple[subprocess.Popen, int]:
         stdout=subprocess.DEVNULL,
         stderr=subprocess.PIPE,
     )
+    proc.health_port = health  # type: ignore[attr-defined]  # for a test that reads it
     try:
         _until(lambda: _listening(port) and _listening(health))
     except AssertionError:

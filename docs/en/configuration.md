@@ -31,8 +31,10 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 | `TRINO_HTTP_SCHEME` | `http` or `https`; a password is never sent over `http` | `http` |
 | `TRINO_VERIFY` | TLS verification: `true`, `false`, or the path of a CA bundle to check Trino's TLS chain against. A value such as `1`, `0`, `yes` or `no` is a startup error, and so it is for `TRINO_TOKEN_EXCHANGE_VERIFY` | `true` |
 | `TRINO_REQUEST_TIMEOUT_SECONDS` | timeout of one HTTP request of the Trino client. A query with a time budget waits no longer than that budget for one request, and makes only the attempts that fit in it (3 at most): a Trino that accepts connections and never answers costs the budget, not three times this timeout | `30` |
+| `TRINO_CANCEL_TIMEOUT_SECONDS` | how long the server waits for Trino to confirm the cancel of a query, more than 0. A cancel that is not confirmed is sent again a few times in the background; the call does not wait for it, and nothing more of the query is read | `2` |
+| `TRINO_MAX_PAGE_BYTES` | the most bytes of one page of Trino's answer, decompressed, 2097152 or more. The server asks for pages of 1 MB; only a row larger than that makes a larger page. Past the bound, the query is stopped and the error names this setting. The memory of the process follows it: two large pages are read at once, no more | `33554432` |
 | `TRINO_IDENTITY_MODE` | who the server is for Trino: `jwt`, `impersonation`, `oauth2` or `service` (see [Identity](identity.md)). An extension may add others; an unknown mode is a startup error | `jwt` |
-| `TRINO_TOKEN_EXCHANGE_URL` | `jwt`: the identity provider's token endpoint (https only) | none (required in `jwt`) |
+| `TRINO_TOKEN_EXCHANGE_URL` | `jwt`: the identity provider's token endpoint (https only). One exchange lasts `TRINO_REQUEST_TIMEOUT_SECONDS` at most in all; calls that arrive together with the same token share one exchange | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_CLIENT_ID`, `TRINO_TOKEN_EXCHANGE_CLIENT_SECRET` | `jwt`: this server's confidential client at the identity provider, sent with Basic authentication. `--check` never prints the secret | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_AUDIENCE` | `jwt`: the audience of the token requested for Trino, the one Trino's `required-audience` names; never an audience this server accepts | none (required in `jwt`) |
 | `TRINO_TOKEN_EXCHANGE_SCOPE` | `jwt`: scopes to request with this token, space-separated | none |
@@ -66,6 +68,7 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | Variable | Meaning | Default |
 |---|---|---|
 | `MCP_MAX_CONCURRENT_CALLS` | tool calls one server process runs at once, from 1 to 1024, each in a thread of its own. Past them, a call is refused `busy` at once, never queued. A call answered at its deadline keeps its slot until its thread really ends | `32` |
+| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | how many of those calls one caller may run at once, up to 1024, `0` for no limit of its own. The caller is the same as for the rate limit below. Past it, only that caller is refused `busy`, and the audit says `caller_busy`. Set it as soon as several callers share the server | `0` |
 | `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | calls a minute each caller may make, `0` for no limit. The caller is the verified subject; without one, in `service` mode, every call counts as `TRINO_USER`, and otherwise as one shared caller | `600` |
 | `MCP_RATE_LIMIT_CALLER_BURST` | calls a caller may make at once before the rate applies, from 1 to 1000000 | `60` |
 | `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | calls a minute each client application may make, whoever its user, `0` for no limit. The application is the verified `client_id` of the token (`MCP_JWT_CLIENT_CLAIMS`); a call without one has no such limit. Off by default: every user of one desktop host may share its `client_id` | `0` |
@@ -97,7 +100,7 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | `MCP_OIDC_AUDIENCE` | the audience a token must carry: the one the identity provider gives tokens issued for this server (RFC 8707); never Trino's | none (this or `MCP_RESOURCE_URL` is required when authentication is enabled) |
 | `MCP_RESOURCE_URL` | this server's canonical URL, such as `https://mcp.example.com/mcp`. It is accepted as an audience, and named in the protected resource metadata the server then publishes (RFC 9728) and in the challenge of a `401` | none |
 | `MCP_JWT_LEEWAY_SECONDS` | tolerance on `exp`, `nbf` and `iat` for clock drift between the issuer and this server | `30` |
-| `MCP_JWKS_TIMEOUT_SECONDS` | the most seconds one read of the JWKS may take, above 0 | `5` |
+| `MCP_JWKS_TIMEOUT_SECONDS` | the most seconds one read of the JWKS may take in all, above 0. Past it the read has failed, even when the identity provider is still sending | `5` |
 | `MCP_JWKS_CACHE_SECONDS` | how long the keys read from the JWKS are kept before they are read again, at least `MCP_JWKS_MIN_REFRESH_SECONDS` | `300` |
 | `MCP_JWKS_MIN_REFRESH_SECONDS` | the shortest interval between two reads of the JWKS, a failed read included, 1 or more: a token naming a key the server does not hold causes a read only once this interval has passed (see [Security](security.md#authentication)) | `30` |
 | `MCP_JWT_USER_CLAIM` | the claim that names the user, as your access rules know it. Keycloak, Entra ID, Okta and Dex put an opaque id in `sub`: name another claim, such as `preferred_username`, `upn` or `uid`. A token without the claim is refused; no other claim is tried | `sub` |
@@ -114,18 +117,23 @@ process: read [Security](security.md#rate-limits) for what that means with sever
 | `MCP_TRANSPORT` | `streamable-http`, `sse` or `stdio` | `streamable-http` |
 | `MCP_PORT`, `MCP_HEALTH_PORT` | listening ports, HTTP transports only | `3000`, `3001` |
 | `MCP_READY_TIMEOUT_SECONDS` | the most seconds `/ready` waits for Trino, above 0; past it, `/ready` answers `trino_timeout`. The probe runs in a thread of its own, one at a time, so `/health` never waits on Trino. Keep it under the readiness probe's `timeoutSeconds` (5 in the chart) | `3` |
-| `MCP_READY_CACHE_SECONDS` | how long the answer of `/ready` is kept, 0 or more: frequent probes do not each reach Trino. `0` probes on every request | `5` |
+| `MCP_READY_CACHE_SECONDS` | how long a failed answer of `/ready` is kept, 0 or more: frequent probes do not each reach Trino. `0` probes on every request | `5` |
+| `MCP_READY_KEEP_SECONDS` | how long a `ready` answer of `/ready` is kept, when that is longer than `MCP_READY_CACHE_SECONDS`: a Trino that answers receives at most one probe a minute from each replica, none while agents' queries succeed, with the client tag `mcp-ready`. A Trino that stops is then seen within that time | `60` |
 | `MCP_SERVER_NAME` | name announced to hosts | `trino-mcp` |
 | `MCP_USER_TOKEN` | stdio only: the user's access token, verified like a bearer header | none (required when `MCP_AUTH_REQUIRED=true`) |
 | `MCP_STATELESS_HTTP` | `streamable-http` only: `true` serves each request on its own, without a session, so any replica answers any client, whatever its protocol revision; `false` keeps a session per client in the process, and a client of a 2025 revision then needs an affinity to one replica. See [Several instances](scaling.md) | `true` |
 | `MCP_SHUTDOWN_DELAY_SECONDS` | HTTP transports: on SIGTERM, seconds the server keeps serving, each answer closing its connection, so that the load balancer and the clients move to the other replicas | `5` |
-| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | HTTP transports: then, seconds the calls in flight have to end before the server cancels their Trino queries and exits | `MCP_CALL_TIMEOUT_SECONDS`, else `TRINO_QUERY_TIMEOUT_SECONDS`, else `120` |
+| `MCP_SHUTDOWN_TIMEOUT_SECONDS` | HTTP transports: then, seconds the calls in flight have to end before the server cancels their Trino queries and exits. A client at rest is not waited for (see [A clean stop](scaling.md#a-clean-stop)) | `MCP_CALL_TIMEOUT_SECONDS`, else `TRINO_QUERY_TIMEOUT_SECONDS`, else `120` |
+| `MCP_REQUEST_HEADER_SECONDS` | HTTP transports, both ports: seconds a connection has to send a complete request (its headers), 0 or more. Past it, the connection is closed and counted. A connection with a request in progress is never closed by it. `0` sets no limit | `30` |
+| `MCP_REQUEST_BODY_SECONDS` | HTTP transports: seconds a request has to send its whole body, 0 or more. Past it, the request is answered `408` and its connection closed. `0` sets no limit. The size of a body is bounded too, by `MCP_MAX_SQL_CHARS` (see [Security](security.md#requests-that-never-end)) | `30` |
 
 ## Audit
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `MCP_AUDIT_MAX_NAMES` | the names each list of a call's audit record keeps (its tables, the tables whose description it served, the ids of its Trino queries), from 1 to 100000. The others are counted, once each, never written | `200` |
+| `MCP_AUDIT_REFUSALS_PER_MINUTE` | the `refused` lines of one reason and one verified caller written a minute (the requests without a verified caller count together). Past it, one line counts the others (`repeated`), so that a flood of refused requests does not push the calls out of a pod's log. `0` writes every one | `600` |
+| `MCP_AUDIT_REQUIRED` | `true`: no tool call runs while the audit line cannot be written, and an answer leaves only once its line is written. The agent then receives an error of `kind` `audit_unavailable`, and `/ready` answers 503. `false`: the calls are served, and the lines wait for room. See [When the log output breaks](operations.md#when-the-log-output-breaks) | `false` |
 | `MCP_LOG_FORMAT` | the log lines: `text` (`LEVEL:logger:message`, as in earlier versions) or `json` (one JSON object a line, with `ts`, `level`, `logger`, and the audit's fields at the top level). Every audit line has its `ts` in both. See [Audit and logs](operations.md#audit-and-logs) | `text` |
 | `MCP_LOG_LEVEL` | the level of the technical log lines: `DEBUG`, `INFO`, `WARNING` or `ERROR`. The audit is written at every level, through a handler of its own; no level writes a statement, a token or a value read, and the libraries that write request URLs or bodies (`httpx`, `httpcore`, `httpx2`, `httpcore2`, `urllib3`, `trino`, `sse_starlette`) never go below `WARNING`. See [Operations](operations.md#log-levels) | `INFO` |
 | `MCP_SDK_LOG_LEVEL` | the level of the MCP SDK's own loggers (`mcp.*`, the audit excepted). At `INFO` they write session ids, at `DEBUG` the requests, statements included: raise it for a diagnosis only, and `--check` says so | `WARNING` |

@@ -124,7 +124,7 @@ from .sql_guard import (
     tables_for_column,
     validate_identifier,
 )
-from .trino_client import TrinoClient, every_row, gate_runner, query_tags
+from .trino_client import TrinoClient, data_rows, every_row, gate_runner, query_tags
 
 MAX_SAMPLE_ROWS = 20
 # The most tables of the agent's statement the advice on an unknown column checks, each by
@@ -327,7 +327,8 @@ def audited(
     returned, at its deadline whatever the tool still waits on. A call the gate refuses
     (``busy``, ``rate_limited``) answers an MCP tool error and leaves a `RefusalEvent`; a
     call whose client stopped waiting has its Trino queries cancelled and its line says
-    ``cancelled``.
+    ``cancelled``. With ``MCP_AUDIT_REQUIRED=true``, an answer whose line cannot be written is
+    replaced by an ``audit_unavailable`` error.
 
     The wrapper is a coroutine function, whatever ``fn``: the SDK awaits it in its event
     loop, and a synchronous ``fn`` runs in a thread of the gate."""
@@ -337,6 +338,15 @@ def audited(
     @functools.wraps(fn)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
         runner = gate if gate is not None else default_gate()
+        mark = runner.guard.mark() if runner.guard is not None else 0
+        out = await audited_call(runner, args, kwargs)
+        if isinstance(out, Refusal):
+            return out.result()
+        # The line is recorded: with MCP_AUDIT_REQUIRED=true, it is written before the answer.
+        unaudited = await runner.unaudited(mark)
+        return out if unaudited is None else unaudited.result()
+
+    async def audited_call(runner: CallGate, args: tuple, kwargs: dict[str, Any]) -> Any:
         with _Call(audit, tool, budget_seconds, max_names, identity_mode) as call:
             body: Callable[[], Any]
             if is_async:
@@ -352,7 +362,7 @@ def audited(
             out = await runner.run(call.call, current_principal(), body, is_async)
             if isinstance(out, Refusal):
                 call.refused = out.reason
-                return out.result()
+                return out
             if out is LATE:
                 return call.returned(None)
             return out
@@ -1593,10 +1603,15 @@ def register_query_tools(
             described = run(f"DESCRIBE {target}", row_limit=end)
             listed = described["rows"][:end]
             more = was_cut(described) or len(described["rows"]) > end
-            rows, comments_cut = [], []
+            rows, comments_cut, types_cut = [], [], []
             for described_row in listed[start:end]:
                 # Column 4 of DESCRIBE is the comment, text the data's owners wrote.
                 row = list(described_row)
+                if len(row) > 1:
+                    # A row type of thousands of fields is data's size, not a type to read.
+                    row[1], type_cut = _cut(row[1], max_cell_chars)
+                    if type_cut:
+                        types_cut.append(str(row[0]))
                 if len(row) > 3:
                     row[3], comment_cut = clean_comment(row[3], comment_chars)
                     if comment_cut:
@@ -1614,6 +1629,8 @@ def register_query_tools(
             }
             if comments_cut:
                 out["comments_cut"] = comments_cut
+            if types_cut:
+                out["types_cut"] = types_cut
             # Only a first page that holds every column describes all of the table; a page
             # past the last column is not truncated, and describes none of it.
             complete = start == 0 and not more
@@ -1630,7 +1647,8 @@ def register_query_tools(
                 # Rows of data are read: the audit line names that statement and its rows.
                 statement = f"SELECT * FROM {target} LIMIT {n}"
                 note(sql=statement)
-                sample = run(statement)
+                with data_rows(max_cell_chars, max_result_bytes):
+                    sample = run(statement)
                 # Data, as in execute_query: its cells and its size are bounded the same way,
                 # and the audit notes the rows served and why they were cut.
                 bounded = bound_result(
@@ -1881,7 +1899,8 @@ def register_query_tools(
             )
         note(sql=sql, tables=parsed.tables)
         try:
-            res = run(sql, max_rows=int(max_rows))
+            with data_rows(max_cell_chars, max_result_bytes):
+                res = run(sql, max_rows=int(max_rows))
         except Exception as e:  # noqa: BLE001 - surface the error to the agent
             return error_reply(e, parsed, advice_visible)
         bounded = bound_result(res, max_cell_chars, max_result_bytes, clean_cells=clean_cells)

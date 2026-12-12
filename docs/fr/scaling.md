@@ -23,7 +23,12 @@ seule, sans session. Un client d'une révision 2025 ne reçoit pas de `Mcp-Sessi
 réplica répond à chacune de ses requêtes. Le serveur n'envoie aucune requête au client (ni
 sampling, ni elicitation) et aucune notification en dehors d'un appel : une session ne
 porterait rien. Le client perd le flux qu'il peut ouvrir par `GET` pour ces notifications : le
-serveur répond `405`, ce que le client officiel accepte.
+serveur répond `405`, comme la spécification MCP le demande à un serveur qui n'offre pas ce flux,
+et le client officiel continue sans lui.
+
+Une session appartient à l'appelant vérifié qui l'a ouverte, ici comme en `sse` : une requête qui
+la nomme avec le token d'un autre utilisateur, ou d'une autre application, reçoit
+`404 Session not found`. Le même appelant la garde quand son token est renouvelé.
 
 Avec `MCP_STATELESS_HTTP=false`, la session vit dans la mémoire d'un pod. Un client dont la
 requête suivante atteint un autre pod reçoit `404 Session not found`, et le client officiel
@@ -55,14 +60,19 @@ Ordres de grandeur, avec le SDK officiel comme client, Trino sur un CPU :
 | appels qui n'atteignent jamais Trino (une écriture refusée), un réplica d'un CPU | environ 375 appels/s, p95 sous 130 ms à 32 clients |
 | la même chose, deux et trois réplicas | 450 à 600 appels/s, limités par l'unique client de charge |
 | mémoire d'un réplica | 70 à 135 Mio au repos et en charge |
-| réponses à très grosses cellules (environ 1,4 Mo par ligne) en même temps | un réplica de 512 Mio en a tenu 4 et a été tué par manque de mémoire à 8 ; un réplica de 768 Mio en a tenu 12 |
+| 32 appels à la fois sur un réplica de 768 Mio (la limite de la chart), Trino 484, Linux | lignes de 1 Mo : 350 Mio au pic ; petites lignes (une table de faits) : 530 Mio ; lignes de 10 000 entiers dans un tableau : 340 Mio ; lignes de 9 tableaux de ce genre : tué par manque de mémoire |
+| 8 appels à la fois, lignes de 8 Mo | 265 Mio au pic |
 | appels avec une requête Trino légère | environ 10 appels/s, Trino à son unique CPU pendant que le serveur restait sous 0,2 CPU |
 
 Le serveur est rarement le goulot : c'est Trino. Dimensionnez d'abord les réplicas pour la
 disponibilité (deux au moins, pour qu'un réponde pendant que l'autre redémarre), puis pour la
 concurrence : un réplica exécute `MCP_MAX_CONCURRENT_CALLS` appels de tool à la fois (32 par
 défaut) et répond `busy` au-delà, donc gardez `réplicas ≥ appels simultanés en pointe /
-MCP_MAX_CONCURRENT_CALLS`, avec une marge. Dimensionnez ensuite Trino et
+MCP_MAX_CONCURRENT_CALLS`, avec une marge. La mémoire d'un appel suit une page de la réponse de
+Trino une fois lue, plusieurs fois sa taille : là où des agents lisent côte à côte de larges
+tableaux ou maps, montez la limite de mémoire à 1 Gio ou baissez `MCP_MAX_CONCURRENT_CALLS`. Les
+images posent `MALLOC_ARENA_MAX=2` ; posez-le aussi quand le serveur tourne hors d'elles sous
+Linux, sinon les mêmes appels prennent environ deux fois plus de mémoire. Dimensionnez ensuite Trino et
 ses groupes de ressources, là où se règle la vraie capacité (voir
 [Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)).
 
@@ -81,26 +91,44 @@ le tue une fois `terminationGracePeriodSeconds` écoulé. Le serveur alors :
    quittent les répartiteurs : chaque client ouvre une nouvelle connexion pour sa requête
    suivante, qui atteint un autre réplica. Aucune connexion n'est fermée sous un client qui y
    envoie une requête ;
-2. cesse d'accepter des connexions et laisse aux appels en cours `MCP_SHUTDOWN_TIMEOUT_SECONDS`
+2. cesse d'accepter des connexions et met fin à ce qui ne porte aucun appel : les connexions au
+   repos, les flux d'événements que des clients gardent ouverts, et les requêtes dont le corps
+   n'est pas arrivé en entier, auxquelles il répond `503`. Un client au repos ne retient pas le
+   pod, et un pod sans appel en cours s'arrête ici. En `sse`, où les réponses passent par les flux
+   d'événements, les flux se ferment une fois qu'aucun appel ne tourne ;
+3. laisse aux appels en cours `MCP_SHUTDOWN_TIMEOUT_SECONDS`
    (`shutdown.timeoutSeconds`) pour finir et répondre. Non posé, c'est le plus long qu'un appel
    peut durer : `MCP_CALL_TIMEOUT_SECONDS`, sinon `TRINO_QUERY_TIMEOUT_SECONDS`, sinon 120 s ;
-3. au-delà, arrête les appels encore en cours, annule leurs requêtes dans Trino, et s'arrête.
+4. au-delà, arrête les appels encore en cours, annule leurs requêtes dans Trino, et s'arrête.
    Aucune requête ne reste à tourner jusqu'à la limite propre de Trino.
 
-La chart calcule le délai de grâce à partir de ces trois étapes : le délai, le temps d'arrêt,
+La chart calcule le délai de grâce à partir de ces étapes : le délai, le temps d'arrêt,
 une requête vers Trino pour les annulations (`trino.requestTimeoutSeconds`, 30 s par défaut) et
 `shutdown.marginSeconds`, soit 165 s avec les défauts. Un délai de grâce plus court posé à la
 main déclenche un avertissement.
 
 Le délai est celui du serveur, pas un hook `preStop` qui lance `sleep` : il ne demande aucun
 binaire dans l'image, et les réponses qu'il sert ferment leur connexion, ce qu'un `sleep` ne
-sait pas faire. Un second SIGTERM, ou SIGINT, arrête aussitôt. Sans le délai, le répartiteur
+sait pas faire. Sans le délai, le répartiteur
 envoie encore un instant de nouvelles connexions au pod qui s'arrête, et les clients qui se
 connectent pendant l'arrêt sont refusés ; gardez la valeur par défaut de 5 s.
 
 Une requête encore en cours au-delà du temps d'arrêt est annulée dans Trino (`USER_CANCELED`),
 avant la fin de son propre budget ; un appel qui tient dans le temps d'arrêt finit sur le pod qui
 s'arrête et son client reçoit la réponse.
+
+### Un arrêt immédiat
+
+Un second SIGTERM, à n'importe quel moment de l'arrêt, ou un premier SIGINT (Ctrl+C), arrête
+aussitôt : le serveur annule dans Trino les requêtes des appels en cours, répond à ces appels par
+une erreur, et s'arrête, sa ligne d'audit `server_stop` écrite. Cela prend environ une seconde. Un
+Trino qui ne répond pas le retient 5 s au plus : le processus se termine alors quoi qu'il attende
+encore, avec le code de sortie 128 plus le numéro du signal.
+
+En stdio, un serveur n'a qu'un utilisateur et s'arrête aussitôt dès le premier SIGTERM ou Ctrl+C :
+il laisse 2 s au plus aux annulations, écrit sa ligne `server_stop`, ferme les fournisseurs de
+contexte, et s'arrête. Quand le MCP host ferme son stdin, les appels en cours sont annulés dans
+Trino aussi.
 
 ## Mises à jour et vidages de nœuds
 

@@ -48,6 +48,8 @@ Chaque fichier de `akko_mcp_trino/` a une seule responsabilité et ses tests, da
 | `execution.py` | comment un appel s'exécute : limites de débit, plafond d'appels simultanés (`busy`), budget compté dès l'arrivée, annulation des requêtes d'un appel |
 | `trino_client.py` | la connexion à Trino, les modes d'identité (`jwt`, `impersonation`, `oauth2`, `service` dans le cœur) et les budgets de temps |
 | `token_exchange.py` | OAuth 2.0 Token Exchange (RFC 8693) : un token pour Trino en échange de celui de l'appelant |
+| `bounded_http.py` | un échange avec l'identity provider, borné en durée et en taille (le JWKS, l'échange de token) |
+| `http_limits.py` | ce qu'une connexion HTTP peut retenir : le temps d'envoyer une requête, la taille de son corps |
 | `health.py`, `metrics.py` | `/health`, `/ready` et `/metrics` ; les compteurs Prometheus |
 | `server.py`, `app.py`, `__main__.py` | l'assemblage, le transport, le point d'entrée et `--check` |
 | `context/` | les fournisseurs de contexte : protocole, types, chaîne, filtre de visibilité, le fournisseur `file` |

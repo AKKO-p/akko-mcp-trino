@@ -12,16 +12,23 @@ The technical lines follow ``MCP_LOG_LEVEL``; the MCP SDK's loggers follow ``MCP
 audit (``mcp.audit``) has a handler of its own, at ``INFO``, and does not go through the root
 logger: no level ever drops one of its lines, and a line it fails to write is counted. The
 libraries that write request URLs or bodies (`QUIET_LIBRARIES`) never go below ``WARNING``.
+
+The server writes through one thread (`akko_mcp_trino.log_writer`): a stderr that nobody reads
+delays the lines, never the calls.
 """
 
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import sys
 from typing import Any, Callable, Optional, TextIO
 
+import uvicorn
+
 from .audit import utc_iso
+from .log_writer import LineWriter
 
 TEXT_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 AUDIT_LOGGER = "mcp.audit"
@@ -76,6 +83,32 @@ class AuditHandler(logging.StreamHandler):
         super().handleError(record)
 
 
+class QueuedHandler(logging.Handler):
+    """Hands each formatted line to the `LineWriter`: logging never waits for stderr."""
+
+    def __init__(self, writer: LineWriter, *, audit: bool = False) -> None:
+        """Write through ``writer``, as a line of the audit when ``audit``."""
+        super().__init__()
+        self._writer, self._audit = writer, audit
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Queue the record's line; one the writer drops is counted there."""
+        self._writer.put(self.format(record), audit=self._audit)
+
+
+def uvicorn_log_config(log_format: str, writer: LineWriter) -> Optional[dict[str, Any]]:
+    """uvicorn's logging: in JSON its lines go through the root logger (None: uvicorn changes
+    nothing); in text they keep uvicorn's format, written by ``writer`` like every other."""
+    if log_format == "json":
+        return None
+    config = copy.deepcopy(uvicorn.config.LOGGING_CONFIG)
+    for handler in config["handlers"].values():
+        formatter = handler["formatter"]
+        handler.clear()
+        handler.update({"()": lambda: QueuedHandler(writer), "formatter": formatter})
+    return config
+
+
 def configure_logging(
     log_format: str,
     level: int = logging.INFO,
@@ -83,14 +116,17 @@ def configure_logging(
     sdk_level: int = logging.WARNING,
     on_audit_failure: Optional[Callable[[], Any]] = None,
     stream: Optional[TextIO] = None,
+    writer: Optional[LineWriter] = None,
 ) -> None:
     """Send every log line to stderr (or ``stream``) in ``log_format`` (``text`` or ``json``):
     the technical lines at ``level``, the MCP SDK's at ``sdk_level``, the audit's always,
     through a handler of its own that calls ``on_audit_failure`` for a line it fails to write.
-    Replaces the handlers the root and audit loggers had."""
+    With ``writer``, every line goes through it instead, and no logger ever waits for stderr: it
+    then counts the audit's lines it fails to write. Replaces the handlers the root and audit
+    loggers had."""
     out = stream if stream is not None else sys.stderr
     formatter = JsonFormatter() if log_format == "json" else logging.Formatter(TEXT_FORMAT)
-    handler = logging.StreamHandler(out)
+    handler = QueuedHandler(writer) if writer is not None else logging.StreamHandler(out)
     handler.setFormatter(formatter)
     root = logging.getLogger()
     for old in list(root.handlers):
@@ -101,7 +137,11 @@ def configure_logging(
     audit = logging.getLogger(AUDIT_LOGGER)
     for old in list(audit.handlers):
         audit.removeHandler(old)
-    audit_handler = AuditHandler(out, on_audit_failure)
+    audit_handler: logging.Handler
+    if writer is not None:
+        audit_handler = QueuedHandler(writer, audit=True)
+    else:
+        audit_handler = AuditHandler(out, on_audit_failure)
     audit_handler.setFormatter(formatter)
     audit.addHandler(audit_handler)
     audit.setLevel(logging.INFO)

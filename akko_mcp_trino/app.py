@@ -24,8 +24,9 @@ from mcp.types import INVALID_REQUEST
 
 from .audit import RefusalEvent
 from .auth import INVALID_TOKEN, Principal
-from .config import Config, proxy_networks
+from .config import Config, names_of, proxy_networks
 from .extensions import Admission, Extension
+from .http_limits import RequestBody, body_limit
 from .identity import set_current_bearer, set_current_principal
 from .middleware import MISSING_TOKEN, AuthIdentityMiddleware, protected_resource, refusal_reason
 from .transport_security import transport_security_for
@@ -49,6 +50,9 @@ _DISCOVERY = frozenset(
         "prompts/list",
     }
 )
+
+# Between two pulses of the event loop that serves the tools.
+PULSE_SECONDS = 1.0
 
 _CallNext = Callable[[Any], Awaitable[Any]]
 
@@ -123,6 +127,7 @@ def build_asgi_app(
     audit: Any = None,
     metrics: Any = None,
     on_stop: Callable[[], None] | None = None,
+    pulse: Callable[[], None] | None = None,
 ) -> Any:
     """Return the transport app for ``config.transport`` with the guard mounted.
 
@@ -137,9 +142,17 @@ def build_asgi_app(
     queries of the calls still running (`CallGate.cancel_all`), whose threads the
     transport waits for as it stops.
 
+    ``pulse``, when given, runs in the app's event loop every second while the app serves:
+    it says that the loop still runs, and writes what is due by the minute.
+
     Over streamable HTTP, ``MCP_STATELESS_HTTP`` (true by default) serves each request on
     its own, without a session: any replica answers any request, whatever the revision of
-    the client. The 2026-07-28 revision has no session in any case.
+    the client. The 2026-07-28 revision has no session in any case. Without a session there is
+    no stream outside a call, and a ``GET`` of a client that asks for one is answered 405, as
+    the MCP specification says.
+
+    The body of a request to the transport is received whole, behind the guard, within
+    `body_limit` and ``MCP_REQUEST_BODY_SECONDS`` (see `RequestBody`).
 
     ``mcp`` is anything exposing ``sse_app(transport_security=)`` and
     ``streamable_http_app(transport_security=)`` —
@@ -165,6 +178,15 @@ def build_asgi_app(
         )
     if on_shutdown is not None or on_stop is not None:
         _close_after(app, on_shutdown, on_stop)
+    if pulse is not None:
+        _beat(app, pulse)
+    app.add_middleware(
+        RequestBody,
+        paths=[route.path for route in app.routes],  # the transport's, not the extensions'
+        max_bytes=body_limit(config, other_tools=adds_tools(config, extensions)),
+        seconds=config.request_body_seconds,
+        no_stream=config.transport == "streamable-http" and config.stateless_http,
+    )
     for ext in extensions:
         routes = ext.routes()
         if routes:
@@ -182,6 +204,32 @@ def build_asgi_app(
         trusted_proxies=proxy_networks(config.trusted_proxies),
     )
     return app
+
+
+def adds_tools(config: Config, extensions: Sequence[Extension]) -> bool:
+    """Whether a plugin or an extension adds tools to the built-in ones."""
+    return bool(names_of(config.tool_plugins)) or any(ext.tool_registrars() for ext in extensions)
+
+
+def _beat(app: Any, pulse: Callable[[], None]) -> None:
+    """Run ``pulse`` every ``PULSE_SECONDS`` in the event loop, as long as the app lives."""
+    inner = app.router.lifespan_context
+
+    async def beating() -> None:
+        while True:
+            pulse()
+            await asyncio.sleep(PULSE_SECONDS)
+
+    @contextlib.asynccontextmanager
+    async def lifespan(target: Any) -> Any:
+        task = asyncio.create_task(beating())
+        try:
+            async with inner(target) as state:
+                yield state
+        finally:
+            task.cancel()
+
+    app.router.lifespan_context = lifespan
 
 
 def _close_after(

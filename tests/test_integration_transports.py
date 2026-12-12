@@ -18,6 +18,7 @@ import threading
 import time
 
 import anyio
+import httpx
 import jwt as pyjwt
 import pytest
 import uvicorn
@@ -27,10 +28,12 @@ from mcp.client.sse import sse_client
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
 from mcp.types import INVALID_REQUEST
+from starlette.testclient import TestClient
 
 import akko_mcp_trino
 from akko_mcp_trino import auth
 from akko_mcp_trino.app import build_asgi_app
+from akko_mcp_trino.audit import InMemoryAudit
 from akko_mcp_trino.config import Config
 from akko_mcp_trino.server import build_server
 
@@ -66,6 +69,10 @@ class _FakeCursor:
 
     def execute(self, sql, params=None):
         self._sql = sql
+
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
 
     def fetchmany(self, n):
         return [(self._user, self._sql)]
@@ -171,6 +178,69 @@ def test_each_http_transport_sends_each_answer_once_as_text(served):
     assert schemas == [None] * len(schemas)
     assert reply.structured_content is None
     assert json.loads(reply.content[0].text)["rows"][0][0] == "svc"
+
+
+_INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 0,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": "2025-03-26",
+        "capabilities": {},
+        "clientInfo": {"name": "t", "version": "1"},
+    },
+}
+_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+
+def _with(user, **extra):
+    """The headers of a request of ``user``, with a token of its own each time."""
+    claims = {"iss": _ISS, "aud": _AUD, "exp": int(time.time()) + 600, "sub": user, "azp": "desk"}
+    token = pyjwt.encode({**claims, **extra}, _KEY, algorithm="RS256")
+    return {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/json, text/event-stream",
+        "MCP-Protocol-Version": "2025-03-26",
+    }
+
+
+def test_a_streamable_session_belongs_to_the_caller_that_opened_it(monkeypatch):
+    """Anyone with a valid token who knew the id of a session could cancel its calls or end it.
+    The same caller keeps it with a renewed token."""
+    cfg = Config(**{**_config("streamable-http", _free_port()).__dict__, "stateless_http": False})
+    mcp, _ = build_server(cfg)
+    audit = InMemoryAudit()
+    provider = auth.JwksJwtAuth("unused", _ISS, _AUD, jwks_client=_FakeJwks())
+    with TestClient(build_asgi_app(cfg, mcp, auth_provider=provider, audit=audit)) as client:
+        opened = client.post("/mcp", json=_INITIALIZE, headers=_with("alice"))
+        session = {"Mcp-Session-Id": opened.headers["mcp-session-id"]}
+        for other in (_with("bob"), _with("alice", azp="another-app")):
+            assert client.post("/mcp", json=_LIST, headers=other | session).status_code == 404
+            assert client.delete("/mcp", headers=other | session).status_code == 404
+        renewed = _with("alice", jti="renewed", exp=int(time.time()) + 1200)
+        assert client.post("/mcp", json=_LIST, headers=renewed | session).status_code == 200
+        assert client.delete("/mcp", headers=renewed | session).status_code == 200
+    assert [(e.reason, e.subject) for e in audit.events] == [
+        ("session_invalid", "bob"),
+        ("session_invalid", "bob"),
+        ("session_invalid", "alice"),
+        ("session_invalid", "alice"),
+    ]
+
+
+@pytest.mark.parametrize("served", ["sse"], indirect=True)
+def test_an_sse_session_belongs_to_the_caller_that_opened_it(served):
+    _, url = served
+    with httpx.Client(timeout=10) as client:
+        with client.stream("GET", url, headers=_with("alice")) as stream:
+            lines = stream.iter_lines()  # kept: the stream closes with it
+            path = next(line for line in lines if line.startswith("data: ")).removeprefix("data: ")
+            messages = url.removesuffix("/sse") + path
+            cancel = {"jsonrpc": "2.0", "method": "notifications/cancelled"}
+            cancel["params"] = {"requestId": 0}
+            assert client.post(messages, json=cancel, headers=_with("bob")).status_code == 404
+            renewed = _with("alice", jti="renewed")
+            assert client.post(messages, json=_INITIALIZE, headers=renewed).status_code == 202
 
 
 def test_each_http_transport_refuses_without_a_token(served):
@@ -411,7 +481,7 @@ def test_jwt_mode_on_the_real_sdk_sends_trino_the_exchanged_token_not_the_caller
         return type("R", (), {"status_code": 200, "json": lambda self: body})()
 
     monkeypatch.setattr(tc.trino.dbapi, "connect", connect)
-    monkeypatch.setattr(te.httpx, "post", exchange)
+    monkeypatch.setattr(te, "post_form", exchange)
     port = _free_port()
     cfg = Config(
         **{

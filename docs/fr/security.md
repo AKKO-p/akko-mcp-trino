@@ -159,14 +159,17 @@ Le serveur vérifie le token de chaque appelant avec les clés publiées par l'i
 contrôle, et l'en-tête `kid` d'un token choisit la clé cherchée ; les lectures sont donc bornées,
 quoi que disent les tokens :
 
-- Un token est vérifié dans un thread de travail : un identity provider lent ou injoignable ne
+- Un token est vérifié hors de la boucle d'événements : un identity provider lent ou injoignable ne
   retient jamais les autres requêtes, y compris celles qui n'ont pas de token.
-- Une lecture du JWKS dure au plus `MCP_JWKS_TIMEOUT_SECONDS` (5 par défaut). Les clés sont
-  gardées `MCP_JWKS_CACHE_SECONDS` (300).
+- Une lecture du JWKS dure au plus `MCP_JWKS_TIMEOUT_SECONDS` (5 par défaut) en tout, même quand
+  l'identity provider envoie sa réponse octet par octet, et s'arrête à 1 Mio. Les clés sont gardées
+  `MCP_JWKS_CACHE_SECONDS` (300). Une entrée malformée du JWKS est ignorée, les autres sont gardées.
 - Le JWKS est relu au plus une fois toutes les `MCP_JWKS_MIN_REFRESH_SECONDS` (30), lecture en
   échec comprise. Un token qui nomme une clé que le serveur ne détient pas est refusé sans
-  lecture quand la dernière lecture est plus récente. Une seule lecture tourne à la fois, et
-  personne ne l'attend.
+  lecture quand la dernière lecture est plus récente. Une seule lecture tourne à la fois : un
+  token dont le serveur détient la clé ne l'attend pas ; un token dont la clé manque attend sa fin,
+  à 1000 au plus, pour que les tokens qui arrivent ensemble au démarrage ou à une rotation de clé
+  soient tous acceptés.
 - Une lecture en échec garde les clés déjà détenues : les tokens signés par une clé connue restent
   acceptés tant que l'identity provider est injoignable, et un token signé par une nouvelle clé
   l'est dès qu'une lecture réussit.
@@ -212,6 +215,29 @@ services avec une limite partagée ou globale), sur le même sujet. La vraie lim
 reste dans Trino : les groupes de ressources sur la `TRINO_SOURCE` du serveur
 ([Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)), et le plafond d'appels
 simultanés de chaque réplica (`MCP_MAX_CONCURRENT_CALLS`, refusé `busy` au-delà).
+
+## Les requêtes qui ne finissent pas
+
+Un client qui n'envoie rien, ou qui ne finit jamais ce qu'il envoie, coûte au serveur une connexion
+et de la mémoire, avant toute vérification de token dans le premier cas. Trois bornes le limitent :
+
+- une connexion qui n'a pas envoyé de requête complète (ses en-têtes) en
+  `MCP_REQUEST_HEADER_SECONDS` (30) est fermée, sur le port MCP comme sur le port de santé ;
+- une requête dont le corps n'est pas arrivé en entier en `MCP_REQUEST_BODY_SECONDS` (30) reçoit
+  `408`, et sa connexion est fermée ;
+- un corps plus gros que tout appel que ce serveur accepte reçoit `413`, avant d'être lu quand son
+  `Content-Length` le dit. La borne suit `MCP_MAX_SQL_CHARS` : 12 octets par caractère (le plus
+  qu'un caractère prenne en JSON) et une marge, soit 1,6 Mo avec les défauts, ce que `--check`
+  affiche. Avec un plugin de tools, ou une extension qui ajoute des tools, c'est la limite propre
+  du SDK MCP, 4 Mio.
+
+Avec `MCP_AUTH_REQUIRED=true`, une requête sans token valide est refusée avant que son corps soit
+lu. Ces bornes limitent le temps qu'un client garde une connexion, pas le nombre de connexions
+qu'il ouvre : un client qui en ouvre plus vite qu'elles ne sont fermées peut encore épuiser les
+descripteurs de fichiers d'un pod, et le port de santé avec eux. Et un appelant vérifié qui envoie
+à la fois beaucoup de corps proches de la taille limite ralentit les appels des autres d'une seconde
+environ, le temps de les analyser. Limitez les connexions et les requêtes d'une même adresse dans ce qui se trouve devant le serveur (le contrôleur d'entrée, le routeur, le
+répartiteur), et ne laissez que lui atteindre le port MCP (`networkPolicy` dans la chart).
 
 ## Audit
 

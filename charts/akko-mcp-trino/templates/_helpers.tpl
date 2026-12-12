@@ -130,6 +130,7 @@ they would silently override the render-time checks.
   "MCP_USER_TOKEN" "nothing: stdio only" "SSL_CERT_FILE" "ca and ca.setSslCertFile" "PYTHONDONTWRITEBYTECODE" "nothing: always set"
   "MCP_STATELESS_HTTP" "server.statelessHttp" "MCP_SHUTDOWN_DELAY_SECONDS" "shutdown.delaySeconds"
   "MCP_SHUTDOWN_TIMEOUT_SECONDS" "shutdown.timeoutSeconds"
+  "MCP_REQUEST_HEADER_SECONDS" "limits.requestHeaderSeconds" "MCP_REQUEST_BODY_SECONDS" "limits.requestBodySeconds"
 ) }}
 {{- end }}
 

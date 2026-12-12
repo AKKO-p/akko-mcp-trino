@@ -85,8 +85,14 @@ jobs:
         run: mypy akko_mcp_trino
       - name: known vulnerabilities in the locked dependencies (pip-audit)
         run: |
+          # orjson 3.13.0, a dependency of the Trino client, has no fixed release (CVE-2026-111182,
+          # -111186, -111189, -120506). The server never reads nor writes with it: the Trino client
+          # reads with the standard library (trino_client._TrinoJson, and its test). Remove these
+          # ignores once orjson is fixed; review them by 2027-01-31 at the latest.
           pip-audit --disable-pip --require-hashes -r requirements/image.txt -r requirements/build.txt \
-            -r requirements/release.txt -r requirements/dev.txt -r requirements/kerberos.txt
+            -r requirements/release.txt -r requirements/dev.txt -r requirements/kerberos.txt \
+            --ignore-vuln PYSEC-2026-4403 --ignore-vuln PYSEC-2026-4404 \
+            --ignore-vuln PYSEC-2026-4405 --ignore-vuln PYSEC-2026-4406
       - name: product-neutral guard
         run: bash lint-vendor-neutral.sh
       - name: tests (100 % line and branch coverage)

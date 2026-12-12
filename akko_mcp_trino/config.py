@@ -15,9 +15,10 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
-from .audit import DEFAULT_AUDIT_MAX_NAMES
+from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_REFUSALS_PER_MINUTE
 from .parse_pool import DEFAULT_PARSE_SECONDS, DEFAULT_PARSE_WORKERS
 from .sql_guard import governed_catalog, parse_extra_reads, validate_identifier
+from .trino_session import DEFAULT_CANCEL_SECONDS, DEFAULT_MAX_PAGE_BYTES
 
 # The token signature algorithms the server may accept: public-key ones only, verified
 # against the issuer's JWKS.
@@ -185,6 +186,10 @@ DEFAULT_STATELESS_HTTP = True
 DEFAULT_SHUTDOWN_DELAY_SECONDS = 5.0
 DEFAULT_SHUTDOWN_TIMEOUT_SECONDS = 120.0
 MAX_PROFILE_MAX_CONCURRENT = 64
+# The time a client has to send a request, its headers (from the connection) then its whole body.
+# Past it, the connection is closed, or the request answered 408. 0 sets none.
+DEFAULT_REQUEST_HEADER_SECONDS = 30.0
+DEFAULT_REQUEST_BODY_SECONDS = 30.0
 # The tool calls one process runs at once, each in a thread of its own (MCP_MAX_CONCURRENT_CALLS),
 # and the most it may be set to. Past them a call is refused at once (``busy``), never queued: a
 # call that needs no Trino never waits behind calls stuck on a Trino that does not answer. 32
@@ -192,10 +197,14 @@ MAX_PROFILE_MAX_CONCURRENT = 64
 # well above what one Trino coordinator serves at once for one source.
 DEFAULT_MAX_CONCURRENT_CALLS = 32
 MAX_MAX_CONCURRENT_CALLS = 1024
+# How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER); 0, the
+# default, sets no such limit: one caller may then take them all.
+DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER = 0
 # The readiness probe: how long it waits for Trino (under the 5 s the chart gives /ready), and
 # how long its answer is kept, so that frequent probes do not each reach Trino.
 DEFAULT_READY_TIMEOUT_SECONDS = 3.0
 DEFAULT_READY_CACHE_SECONDS = 5.0
+DEFAULT_READY_KEEP_SECONDS = 60.0
 # The rate limits of tool calls, per process: a bucket of BURST calls, refilled at PER_MINUTE
 # calls a minute, for each caller and for each client application; a PER_MINUTE of 0 turns one
 # off. The caller's limit is on by default and wide (10 calls a second, 60 at once): an agent
@@ -224,6 +233,8 @@ MAX_SQL_PARSE_SECONDS = 300
 DEFAULT_MAX_RESULT_BYTES = 1048576
 MIN_MAX_RESULT_BYTES = 1000
 DEFAULT_MAX_CELL_CHARS = 4000
+# Trino fills its pages up to 1 MB as asked: below twice that, ordinary answers would fail.
+MIN_MAX_PAGE_BYTES = 2 * 1024 * 1024
 DEFAULT_COMMENT_CHARS = 1000
 # The least MCP_CONTEXT_RESERVE_SECONDS a server with a context provider accepts. Past its
 # deadline, the chain waits up to 0.25 s for a provider to hand back control (its
@@ -319,6 +330,10 @@ class Config:
     trino_http_scheme: str = "http"
     trino_verify: str = "true"  # true, false, or a path to a CA bundle
     trino_request_timeout: float = 30.0
+    # How long one cancel of a query is waited for, and the most bytes of one page of an answer,
+    # decompressed (see trino_session).
+    trino_cancel_timeout: float = DEFAULT_CANCEL_SECONDS
+    trino_max_page_bytes: int = DEFAULT_MAX_PAGE_BYTES
     # Name the server gives Trino as the query source (X-Trino-Source); empty =
     # the server name, so an operator tells this server's queries apart in Trino's log.
     trino_source: str = ""
@@ -350,6 +365,9 @@ class Config:
     # call budget, see `shutdown_timeout`).
     shutdown_delay_seconds: float = DEFAULT_SHUTDOWN_DELAY_SECONDS
     shutdown_timeout_seconds: Optional[float] = None
+    # The seconds a client has to send the headers of a request, then its body (0: no limit).
+    request_header_seconds: float = DEFAULT_REQUEST_HEADER_SECONDS
+    request_body_seconds: float = DEFAULT_REQUEST_BODY_SECONDS
     # Tools another package adds (entry point group `akko_mcp_trino.tools`),
     # by plugin name, comma-separated. Empty serves the generic tools only.
     tool_plugins: str = ""
@@ -432,6 +450,12 @@ class Config:
     # The names each list of a call's audit record keeps (its tables, the tables whose
     # description it served); the others are counted, once each, never written.
     audit_max_names: int = DEFAULT_AUDIT_MAX_NAMES
+    # The refused lines of one reason and caller written a minute; one line counts the others.
+    # 0 writes each of them.
+    audit_refusals_per_minute: int = DEFAULT_REFUSALS_PER_MINUTE
+    # Whether a tool call is refused while the audit cannot be written, and an answer withheld
+    # until its audit line is.
+    audit_required: bool = False
     # The log lines: `text`, Python's `LEVEL:logger:message` (the default in 0.8), or
     # `json`, one JSON object a line with `ts`, `level` and `logger`, the audit's fields
     # at the top level. An audit line says when it was written (`ts`) in both.
@@ -513,9 +537,14 @@ class Config:
     profile_max_concurrent: int = DEFAULT_PROFILE_MAX_CONCURRENT
     # The tool calls this process runs at once; past them a call is refused ``busy`` at once.
     max_concurrent_calls: int = DEFAULT_MAX_CONCURRENT_CALLS
+    # How many of them one caller may run; 0: no limit of its own.
+    max_concurrent_calls_per_caller: int = DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER
     # /ready: the longest it waits for Trino, and how long its answer is kept.
     ready_timeout_seconds: float = DEFAULT_READY_TIMEOUT_SECONDS
     ready_cache_seconds: float = DEFAULT_READY_CACHE_SECONDS
+    # How long "ready" is kept (a failure is kept ready_cache_seconds only); nothing is kept
+    # when ready_cache_seconds is 0.
+    ready_keep_seconds: float = DEFAULT_READY_KEEP_SECONDS
     # The rate limits of tool calls in this process, per caller and per client application:
     # calls a minute (0: no limit) and the calls a burst may make at once.
     rate_limit_caller_per_minute: int = DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE
@@ -569,6 +598,8 @@ class Config:
         for name, value in (
             ("MCP_SHUTDOWN_DELAY_SECONDS", self.shutdown_delay_seconds),
             ("MCP_SHUTDOWN_TIMEOUT_SECONDS", self.shutdown_timeout()),
+            ("MCP_REQUEST_HEADER_SECONDS", self.request_header_seconds),
+            ("MCP_REQUEST_BODY_SECONDS", self.request_body_seconds),
         ):
             if not (math.isfinite(value) and value >= 0):
                 found.append(f"{name}={value:g}: a number of seconds, 0 or more")
@@ -658,6 +689,11 @@ class Config:
                 f"MCP_MAX_RESULT_BYTES={self.max_result_bytes}: an answer must be allowed "
                 f"{MIN_MAX_RESULT_BYTES} bytes or more"
             )
+        if self.trino_max_page_bytes < MIN_MAX_PAGE_BYTES:
+            found.append(
+                f"TRINO_MAX_PAGE_BYTES={self.trino_max_page_bytes}: a page of Trino's answer "
+                f"must be allowed {MIN_MAX_PAGE_BYTES} bytes or more"
+            )
         for name, count in (
             ("MCP_MAX_CELL_CHARS", self.max_cell_chars),
             ("MCP_COMMENT_CHARS", self.comment_chars),
@@ -707,6 +743,11 @@ class Config:
             found.append(
                 f"MCP_AUDIT_MAX_NAMES={self.audit_max_names}: an audit line keeps 1 to "
                 f"{MAX_AUDIT_MAX_NAMES} names a list"
+            )
+        if self.audit_refusals_per_minute < 0:
+            found.append(
+                f"MCP_AUDIT_REFUSALS_PER_MINUTE={self.audit_refusals_per_minute}: the refused "
+                "lines of one reason written a minute, 0 (every one) or more"
             )
         if not 1 <= self.describe_max_columns <= MAX_DESCRIBE_MAX_COLUMNS:
             found.append(
@@ -789,6 +830,7 @@ class Config:
         found = []
         for name, value in (
             ("TRINO_REQUEST_TIMEOUT_SECONDS", self.trino_request_timeout),
+            ("TRINO_CANCEL_TIMEOUT_SECONDS", self.trino_cancel_timeout),
             ("TRINO_QUERY_TIMEOUT_SECONDS", self.query_timeout_seconds),
             ("MCP_CALL_TIMEOUT_SECONDS", self.call_timeout_seconds),
             ("MCP_SEARCH_RESERVE_SECONDS", self.search_reserve_seconds),
@@ -803,10 +845,16 @@ class Config:
             ("MCP_JWKS_MIN_REFRESH_SECONDS", self.jwks_min_refresh_seconds),
             ("MCP_READY_TIMEOUT_SECONDS", self.ready_timeout_seconds),
             ("MCP_READY_CACHE_SECONDS", self.ready_cache_seconds),
+            ("MCP_READY_KEEP_SECONDS", self.ready_keep_seconds),
         ):
             # nan passes every comparison as false, so it would escape every bound below.
             if not math.isfinite(value):
                 found.append(f"{name}={value}: a number of seconds is a finite number")
+        if not self.trino_cancel_timeout > 0:
+            found.append(
+                f"TRINO_CANCEL_TIMEOUT_SECONDS={self.trino_cancel_timeout:g}: "
+                "the cancel of a query needs more than 0 seconds"
+            )
         if not self.jwks_timeout_seconds > 0:
             found.append(
                 f"MCP_JWKS_TIMEOUT_SECONDS={self.jwks_timeout_seconds:g}: "
@@ -843,6 +891,12 @@ class Config:
                 f"MCP_MAX_CONCURRENT_CALLS={self.max_concurrent_calls}: the server runs 1 to "
                 f"{MAX_MAX_CONCURRENT_CALLS} tool calls at once"
             )
+        if not 0 <= self.max_concurrent_calls_per_caller <= MAX_MAX_CONCURRENT_CALLS:
+            found.append(
+                f"MCP_MAX_CONCURRENT_CALLS_PER_CALLER={self.max_concurrent_calls_per_caller}: "
+                f"one caller runs at most 1 to {MAX_MAX_CONCURRENT_CALLS} tool calls at once, "
+                "or 0 for no limit of its own"
+            )
         if not self.ready_timeout_seconds > 0:
             found.append(
                 f"MCP_READY_TIMEOUT_SECONDS={self.ready_timeout_seconds:g}: "
@@ -852,6 +906,11 @@ class Config:
             found.append(
                 f"MCP_READY_CACHE_SECONDS={self.ready_cache_seconds:g}: "
                 "an answer is kept 0 seconds (not kept) or more"
+            )
+        if not self.ready_keep_seconds >= 0:
+            found.append(
+                f"MCP_READY_KEEP_SECONDS={self.ready_keep_seconds:g}: "
+                "a ready answer is kept 0 seconds (as long as any other) or more"
             )
         for scope, per_minute, burst in (
             ("CALLER", self.rate_limit_caller_per_minute, self.rate_limit_caller_burst),
@@ -1071,6 +1130,7 @@ class Config:
         invalid: list[str] = []  # filled while the arguments are read, passed last
         jwks_min_refresh = os.environ.get("MCP_JWKS_MIN_REFRESH_SECONDS", "")
         jwks_min_refresh = jwks_min_refresh or str(DEFAULT_JWKS_MIN_REFRESH_SECONDS)
+        per_caller = os.environ.get("MCP_MAX_CONCURRENT_CALLS_PER_CALLER", "")
         caller_rate = os.environ.get("MCP_RATE_LIMIT_CALLER_PER_MINUTE", "")
         client_rate = os.environ.get("MCP_RATE_LIMIT_CLIENT_PER_MINUTE", "")
         return Config(
@@ -1100,6 +1160,12 @@ class Config:
             trino_http_scheme=os.environ.get("TRINO_HTTP_SCHEME", "http").lower(),
             trino_verify=os.environ.get("TRINO_VERIFY", "true"),
             trino_request_timeout=float(os.environ.get("TRINO_REQUEST_TIMEOUT_SECONDS", "30")),
+            trino_cancel_timeout=float(
+                os.environ.get("TRINO_CANCEL_TIMEOUT_SECONDS", str(DEFAULT_CANCEL_SECONDS))
+            ),
+            trino_max_page_bytes=int(
+                os.environ.get("TRINO_MAX_PAGE_BYTES", str(DEFAULT_MAX_PAGE_BYTES))
+            ),
             trino_source=os.environ.get("TRINO_SOURCE", ""),
             trino_trace_token=os.environ.get("TRINO_TRACE_TOKEN", "request_id").strip().lower(),
             trino_client_info=os.environ.get("TRINO_CLIENT_INFO", "on").strip().lower(),
@@ -1120,6 +1186,12 @@ class Config:
             ),
             shutdown_timeout_seconds=_seconds_or_none(
                 os.environ.get("MCP_SHUTDOWN_TIMEOUT_SECONDS")
+            ),
+            request_header_seconds=float(
+                os.environ.get("MCP_REQUEST_HEADER_SECONDS", str(DEFAULT_REQUEST_HEADER_SECONDS))
+            ),
+            request_body_seconds=float(
+                os.environ.get("MCP_REQUEST_BODY_SECONDS", str(DEFAULT_REQUEST_BODY_SECONDS))
             ),
             tool_plugins=os.environ.get("MCP_TOOL_PLUGINS", ""),
             toolsets=os.environ.get("MCP_TOOLSETS"),
@@ -1169,6 +1241,12 @@ class Config:
             ),
             audit_max_names=int(
                 os.environ.get("MCP_AUDIT_MAX_NAMES", str(DEFAULT_AUDIT_MAX_NAMES))
+            ),
+            audit_refusals_per_minute=int(
+                os.environ.get("MCP_AUDIT_REFUSALS_PER_MINUTE", str(DEFAULT_REFUSALS_PER_MINUTE))
+            ),
+            audit_required=read_flag(
+                "MCP_AUDIT_REQUIRED", os.environ.get("MCP_AUDIT_REQUIRED"), False, invalid
             ),
             log_format=os.environ.get("MCP_LOG_FORMAT", "text").strip().lower(),
             log_level=os.environ.get("MCP_LOG_LEVEL", "INFO").strip().upper(),
@@ -1255,8 +1333,14 @@ class Config:
             max_concurrent_calls=int(
                 os.environ.get("MCP_MAX_CONCURRENT_CALLS", str(DEFAULT_MAX_CONCURRENT_CALLS))
             ),
+            max_concurrent_calls_per_caller=int(
+                per_caller or DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER
+            ),
             ready_timeout_seconds=float(
                 os.environ.get("MCP_READY_TIMEOUT_SECONDS", str(DEFAULT_READY_TIMEOUT_SECONDS))
+            ),
+            ready_keep_seconds=float(
+                os.environ.get("MCP_READY_KEEP_SECONDS", str(DEFAULT_READY_KEEP_SECONDS))
             ),
             ready_cache_seconds=float(
                 os.environ.get("MCP_READY_CACHE_SECONDS", str(DEFAULT_READY_CACHE_SECONDS))

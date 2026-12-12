@@ -361,12 +361,19 @@ and `search_columns`, are text the owners of the data wrote. They are cleaned of
 (bidirectional controls and zero-width characters included) and separator characters, and cut at
 `MCP_COMMENT_CHARS` characters (1000 by default), as the text of a catalog is. An entry whose
 comment was cut says `"cut": ["comment"]`; `describe_table`, whose rows are lists, says
-`"comments_cut": [<column names>]` on the answer.
+`"comments_cut": [<column names>]` on the answer. A type longer than `MCP_MAX_CELL_CHARS`, such as
+a row of thousands of fields, is cut too, and named in `"types_cut"`.
 
 The values the rows hold are data too, written by whoever writes to the tables. The descriptions
 of the three tools that serve them, `execute_query` (its rows), `describe_table` (its `sample`)
 and `profile_table` (its `min` and `max`), tell the model to read them as data, never as
 instructions.
+
+In `execute_query` and the `sample` of `describe_table`, nothing of a value is rounded: a
+timestamp keeps every digit Trino sent, up to the picosecond, and a year past 9999 or before 1 is
+written as Trino writes it (`+10000-01-01`, `-0044-03-15`). JSON has no word for a number that is
+not finite: it is the text `"NaN"`, `"Infinity"` or `"-Infinity"`. The key of a map is a text,
+written as the same value would be in a cell.
 
 By default these values are served as Trino returns them. With `MCP_CLEAN_CELLS=true`, the
 server removes from their text the characters it removes from comments (control characters
@@ -411,8 +418,8 @@ remove the limit; the query then runs as long as Trino's own `query.max-executio
 
 ## Errors
 
-Errors come back to the agent as `{"error": "...", "kind": "..."}`. `error` is Trino's whole
-message. A permission refusal from Trino is an ordinary error, not a crash. `kind` says what to do
+Errors come back to the agent as `{"error": "...", "kind": "..."}`. `error` is Trino's
+message, cut past 8000 characters. A permission refusal from Trino is an ordinary error, not a crash. `kind` says what to do
 about it, and `identifier` names the column, table, schema or catalog when Trino names the one it
 could not resolve.
 
@@ -423,8 +430,9 @@ could not resolve.
 | `invalid_argument` | the server refused an argument (an identifier, an `offset`, a cursor, a search text out of bounds, a statement too long or too deeply nested) before calling Trino |
 | `read_only` | the statement writes and the server is read-only |
 | `time_budget` | the call ran out of its time budget, or its statement could not be checked within `MCP_SQL_PARSE_SECONDS`; narrow or simplify the request |
-| `busy` | the server already runs as many tool calls as it allows (`MCP_MAX_CONCURRENT_CALLS`), `profile_table` as many profiles (`MCP_PROFILE_MAX_CONCURRENT`), or a statement of the same caller was still being checked after `MCP_SQL_PARSE_SECONDS`; call again in a few seconds |
+| `busy` | the server already runs as many tool calls as it allows (`MCP_MAX_CONCURRENT_CALLS`), or as many for one caller (`MCP_MAX_CONCURRENT_CALLS_PER_CALLER`), `profile_table` as many profiles (`MCP_PROFILE_MAX_CONCURRENT`), or a statement of the same caller was still being checked after `MCP_SQL_PARSE_SECONDS`; call again in a few seconds |
 | `rate_limited` | the caller or its application made more calls than the server's rate allows (`MCP_RATE_LIMIT_*`); call again after `retry_after_seconds`, and make fewer calls |
+| `audit_unavailable` | with `MCP_AUDIT_REQUIRED=true`, the server cannot write its audit and serves nothing without it: try again later, and tell its operator |
 | `unavailable` | Trino could not answer (internal error, lost connection), or the worker that checked the statement failed; this says nothing about whether the statement is valid, so try again later |
 | `other` | any other error |
 

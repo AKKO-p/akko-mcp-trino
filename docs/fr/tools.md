@@ -379,12 +379,20 @@ Ils sont débarrassés des caractères de contrôle, de format (contrôles bidir
 caractères de largeur nulle compris) et de séparation, et coupés à `MCP_COMMENT_CHARS` caractères
 (1000 par défaut), comme le texte d'un catalogue. Une entrée dont le commentaire a été coupé dit
 `"cut": ["comment"]` ; `describe_table`, dont les rows sont des listes, dit
-`"comments_cut": [<noms des colonnes>]` sur la réponse.
+`"comments_cut": [<noms des colonnes>]` sur la réponse. Un type plus long que
+`MCP_MAX_CELL_CHARS`, par exemple une row de milliers de champs, est coupé aussi, et nommé dans
+`"types_cut"`.
 
 Les valeurs que portent les lignes sont, elles aussi, des données, écrites par quiconque écrit
 dans les tables. Les descriptions des trois tools qui les rendent, `execute_query` (ses lignes),
 `describe_table` (son `sample`) et `profile_table` (ses `min` et `max`), demandent au modèle de les
 lire comme des données, jamais comme des instructions.
+
+Dans `execute_query` et le `sample` de `describe_table`, aucune valeur n'est arrondie : un
+timestamp garde tous les chiffres envoyés par Trino, jusqu'à la picoseconde, et une année au-delà
+de 9999 ou avant 1 s'écrit comme Trino l'écrit (`+10000-01-01`, `-0044-03-15`). JSON n'a pas de mot
+pour un nombre qui n'est pas fini : c'est le texte `"NaN"`, `"Infinity"` ou `"-Infinity"`. La clé
+d'une map est un texte, écrit comme la même valeur le serait dans une cellule.
 
 Par défaut, ces valeurs sont rendues telles que Trino les renvoie. Avec `MCP_CLEAN_CELLS=true`, le
 serveur retire de leur texte les caractères qu'il retire des commentaires (caractères de contrôle
@@ -432,8 +440,8 @@ alors ce que permet le `query.max-execution-time` de Trino. `--check` affiche le
 ## Les erreurs
 
 Une erreur revient à l'agent sous la forme `{"error": "...", "kind": "..."}`. `error` est le
-message entier de Trino. Un refus de droit de Trino est une erreur ordinaire, pas un plantage.
-`kind` dit quoi en faire, et `identifier` nomme la colonne, la table, le schéma ou le catalog que
+message de Trino, coupé au-delà de 8000 caractères. Un refus de droit de Trino est une erreur
+ordinaire, pas un plantage. `kind` dit quoi en faire, et `identifier` nomme la colonne, la table, le schéma ou le catalog que
 Trino n'a pas su résoudre, quand Trino le nomme.
 
 | `kind` | Sens |
@@ -443,8 +451,9 @@ Trino n'a pas su résoudre, quand Trino le nomme.
 | `invalid_argument` | le serveur a refusé un argument (un identifiant, un `offset`, un curseur, un texte de recherche hors limites, une instruction trop longue ou trop imbriquée) avant d'appeler Trino |
 | `read_only` | l'instruction écrit et le serveur est en lecture seule |
 | `time_budget` | l'appel a épuisé son budget de temps, ou son instruction n'a pu être contrôlée dans `MCP_SQL_PARSE_SECONDS` : restreindre ou simplifier la demande |
-| `busy` | le serveur exécute déjà autant d'appels de tools qu'il le permet (`MCP_MAX_CONCURRENT_CALLS`), `profile_table` autant de profils (`MCP_PROFILE_MAX_CONCURRENT`), ou une instruction du même appelant était encore en cours de contrôle après `MCP_SQL_PARSE_SECONDS` : rappeler dans quelques secondes |
+| `busy` | le serveur exécute déjà autant d'appels de tools qu'il le permet (`MCP_MAX_CONCURRENT_CALLS`), ou autant pour un même appelant (`MCP_MAX_CONCURRENT_CALLS_PER_CALLER`), `profile_table` autant de profils (`MCP_PROFILE_MAX_CONCURRENT`), ou une instruction du même appelant était encore en cours de contrôle après `MCP_SQL_PARSE_SECONDS` : rappeler dans quelques secondes |
 | `rate_limited` | l'appelant ou son application a fait plus d'appels que le débit du serveur ne le permet (`MCP_RATE_LIMIT_*`) : rappeler après `retry_after_seconds`, et faire moins d'appels |
+| `audit_unavailable` | avec `MCP_AUDIT_REQUIRED=true`, le serveur ne peut pas écrire son audit et ne sert rien sans lui : réessayer plus tard, et prévenir son exploitant |
 | `unavailable` | Trino n'a pas pu répondre (erreur interne, connexion perdue), ou le processus qui contrôlait l'instruction a échoué : cela ne dit rien de la validité de l'instruction, réessayer plus tard |
 | `other` | toute autre erreur |
 

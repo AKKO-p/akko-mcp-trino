@@ -68,12 +68,19 @@ import threading
 import time
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Optional, Protocol
+from typing import Any, Callable, Iterable, Mapping, Optional, Protocol
 
 REQUEST_ID_HEADER = "x-request-id"
 # The names a record keeps in each of its lists (``MCP_AUDIT_MAX_NAMES``): past them, it counts
 # the others, once each, so that a line is never without a bound.
 DEFAULT_AUDIT_MAX_NAMES = 200
+
+# The refusals of one reason and caller written a minute (``MCP_AUDIT_REFUSALS_PER_MINUTE``):
+# past them, one line counts the others.
+DEFAULT_REFUSALS_PER_MINUTE = 600
+REFUSALS_WINDOW_SECONDS = 60.0
+# The addresses the line that counts refusals names; the others are counted.
+REPEATED_ADDRESSES = 20
 
 # What a line says it is.
 TOOL_CALL = "tool_call"
@@ -754,6 +761,50 @@ def bounded_line(line: dict, limit: int = MAX_LINE_BYTES) -> dict:
     return line
 
 
+class _Refusals:
+    """The refusals of one reason and one verified caller in the current minute: how many were
+    written, and what the line that counts the others says of them."""
+
+    def __init__(self, now: float) -> None:
+        """A window that starts ``now``."""
+        self.until = now + REFUSALS_WINDOW_SECONDS
+        self.written = 0
+        self.repeated = 0
+        self.first: dict = {}
+        self.addresses: dict[str, None] = {}  # in the order they came
+        self.addresses_cut = 0
+
+    def held(self, line: dict) -> None:
+        """Count ``line`` instead of writing it."""
+        if not self.repeated:
+            self.first = line
+        self.repeated += 1
+        address = line.get("client_ip", "")
+        if not address or address in self.addresses:
+            return
+        if len(self.addresses) < REPEATED_ADDRESSES:
+            self.addresses[address] = None
+        else:
+            self.addresses_cut += 1
+
+    def summary(self) -> dict:
+        """The line that counts the refusals held: the reason, status, caller and tool of the
+        first, which ones it stands for (``repeated``, ``since``), and from where."""
+        line = {
+            **self.first,
+            "ts": utc_now(),
+            "request_id": "",
+            "client_ip": "",
+            "repeated": self.repeated,
+            "since": self.first["ts"],
+            "client_ips": list(self.addresses),
+        }
+        line.pop("tool", None)  # they may have asked for several
+        if self.addresses_cut:
+            line["client_ips_cut"] = self.addresses_cut
+        return line
+
+
 class LoggingAudit:
     """Writes one JSON line per event to a logger (``mcp.audit`` by default).
 
@@ -766,6 +817,12 @@ class LoggingAudit:
     ``transport``; the lines are written in the order of their ``seq``. A line past
     ``max_bytes`` is cut (``bounded_line``).
 
+    With ``refusals_per_minute`` above 0, a minute holds at most that many ``refused`` lines of
+    one reason and one verified caller (a request without one counts with every other): a
+    flood of requests without a token does not push the rest of the trail out of a pod's log.
+    The others are counted in one ``refused`` line (``repeated``), written by ``tick`` once the
+    minute is over, or by the stop.
+
     ``start`` writes the ``server_start`` line, ``seq`` 0, and ``stop`` the ``server_stop``
     line, once, whichever path stops the server first (see `akko_mcp_trino.lifecycle`)."""
 
@@ -776,6 +833,8 @@ class LoggingAudit:
         transport: str = "",
         max_bytes: int = MAX_LINE_BYTES,
         metrics: Any = None,
+        refusals_per_minute: int = 0,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         """Use ``logger``, or the ``mcp.audit`` logger; ``transport`` is the server's
         (``MCP_TRANSPORT``); ``metrics`` (`akko_mcp_trino.metrics.Metrics`), when given,
@@ -789,7 +848,11 @@ class LoggingAudit:
         self._calls = 0
         self._started = time.monotonic()
         self._stopped = False
-        self._lock = threading.Lock()
+        self._refusals_per_minute, self._clock = refusals_per_minute, clock
+        self._refusals: dict[tuple[str, str], _Refusals] = {}
+        # Reentrant: over stdio, SIGTERM writes the server_stop line from a signal handler,
+        # which may interrupt the line being written by the same thread.
+        self._lock = threading.RLock()
 
     @property
     def last_seq(self) -> int:
@@ -811,10 +874,49 @@ class LoggingAudit:
         """Log the event as one compact JSON line, numbered."""
         line = event.as_dict()
         with self._lock:
-            self._seq += 1
+            if line.get("event") == REFUSED and self._held(line):
+                return
             if line.get("event") == TOOL_CALL:
                 self._calls += 1
-            self._write(line, self._seq)
+            self._next(line)
+
+    def _next(self, line: dict) -> None:
+        """Write ``line`` under the next number; under the lock."""
+        self._seq = seq = self._seq + 1
+        self._write(line, seq)
+
+    def _held(self, line: dict) -> bool:
+        """Whether a refusal is counted rather than written; under the lock."""
+        if self._refusals_per_minute <= 0:
+            return False
+        now = self._clock()
+        key = (line["reason"], line["subject"])
+        window = self._refusals.get(key)
+        if window is not None and now >= window.until:
+            self._close(key)
+            window = None
+        if window is None:
+            window = self._refusals[key] = _Refusals(now)
+        if window.written < self._refusals_per_minute:
+            window.written += 1
+            return False
+        window.held(line)
+        if self._metrics is not None:
+            self._metrics.held(line)
+        return True
+
+    def _close(self, key: tuple[str, str]) -> None:
+        """End a window: write the line that counts its refusals, when it held any."""
+        window = self._refusals.pop(key)
+        if window.repeated:
+            self._next(window.summary())
+
+    def tick(self) -> None:
+        """Write the lines that count the refusals of the minutes now over."""
+        now = self._clock()
+        with self._lock:
+            for key in [k for k, w in self._refusals.items() if now >= w.until]:
+                self._close(key)
 
     def start(self, fields: Mapping[str, Any]) -> None:
         """Write the ``server_start`` line, ``seq`` 0, with ``fields`` (what ran, with which
@@ -831,6 +933,8 @@ class LoggingAudit:
             if self._stopped:
                 return
             self._stopped = True
+            for key in list(self._refusals):
+                self._close(key)
             last, self._seq = self._seq, self._seq + 1
             line = {
                 "ts": utc_now(),

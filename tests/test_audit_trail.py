@@ -491,6 +491,7 @@ def test_an_extensions_odd_reason_is_kept_out_of_the_counters_labels():
         (403, {}, "origin_not_allowed"),
         (400, {}, "bad_request"),
         (406, {}, "not_acceptable"),
+        (408, {}, "request_body_timeout"),
         (415, {}, "unsupported_media_type"),
         (404, {"mcp-session-id": "inventee"}, "session_invalid"),
         (404, {}, "not_found"),
@@ -698,6 +699,10 @@ class _Cursor:
     def execute(self, sql, params=None):
         if self._fail is not None:
             raise self._fail
+
+    def fetchone(self):
+        given, self._given = getattr(self, "_given", False), True
+        return None if given else self.fetchmany(1)[0]
 
     def fetchmany(self, n):
         return [(1,)]
@@ -1005,7 +1010,9 @@ def test_check_says_how_the_audit_is_written(monkeypatch, capsys):
     entry.check_config(core_config(log_format="json", trusted_proxies="10.0.0.0/8, 192.0.2.1"))
     out = capsys.readouterr().out
     assert (
-        "refusals audited; log lines JSON (MCP_LOG_FORMAT=json) at info, the MCP SDK's at "
+        "refusals audited, 600 a minute for one reason and caller, the others counted; a call "
+        "is served even when its line cannot be written; log lines JSON "
+        "(MCP_LOG_FORMAT=json) at info, the MCP SDK's at "
         "warning, the audit's at every level; client address from " in out
     )
     assert "X-Forwarded-For behind 10.0.0.0/8,192.0.2.1/32" in out

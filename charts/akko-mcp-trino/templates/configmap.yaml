@@ -6,6 +6,8 @@
   "TRINO_MAX_ROWS" $v.trino.maxRows
   "TRINO_QUERY_TIMEOUT_SECONDS" $v.trino.queryTimeoutSeconds
   "TRINO_REQUEST_TIMEOUT_SECONDS" $v.trino.requestTimeoutSeconds
+  "TRINO_CANCEL_TIMEOUT_SECONDS" $v.trino.cancelTimeoutSeconds
+  "TRINO_MAX_PAGE_BYTES" $v.trino.maxPageBytes
   "MCP_JWT_LEEWAY_SECONDS" $v.auth.leewaySeconds
   "MCP_CALL_TIMEOUT_SECONDS" $v.limits.callTimeoutSeconds
   "MCP_MAX_CATALOGS" $v.limits.maxCatalogs
@@ -26,12 +28,17 @@
   "MCP_PROFILE_TIMEOUT_SECONDS" $v.limits.profileTimeoutSeconds
   "MCP_PROFILE_MAX_CONCURRENT" $v.limits.profileMaxConcurrent
   "MCP_MAX_CONCURRENT_CALLS" $v.limits.maxConcurrentCalls
+  "MCP_MAX_CONCURRENT_CALLS_PER_CALLER" $v.limits.maxConcurrentCallsPerCaller
   "MCP_RATE_LIMIT_CALLER_PER_MINUTE" $v.limits.rateLimitCallerPerMinute
   "MCP_RATE_LIMIT_CALLER_BURST" $v.limits.rateLimitCallerBurst
   "MCP_RATE_LIMIT_CLIENT_PER_MINUTE" $v.limits.rateLimitClientPerMinute
   "MCP_RATE_LIMIT_CLIENT_BURST" $v.limits.rateLimitClientBurst
   "MCP_READY_TIMEOUT_SECONDS" $v.limits.readyTimeoutSeconds
   "MCP_READY_CACHE_SECONDS" $v.limits.readyCacheSeconds
+  "MCP_READY_KEEP_SECONDS" $v.limits.readyKeepSeconds
+  "MCP_REQUEST_HEADER_SECONDS" $v.limits.requestHeaderSeconds
+  "MCP_REQUEST_BODY_SECONDS" $v.limits.requestBodySeconds
+  "MCP_AUDIT_REFUSALS_PER_MINUTE" $v.server.auditRefusalsPerMinute
   "MCP_SHUTDOWN_DELAY_SECONDS" $v.shutdown.delaySeconds
   "MCP_SHUTDOWN_TIMEOUT_SECONDS" (include "mcp-trino.shutdownTimeout" . | float64)
 }}
@@ -66,6 +73,7 @@ data:
   MCP_EXCLUDE_TOOLS: {{ join "," . | quote }}
   {{- end }}
   MCP_LOG_FORMAT: {{ $v.server.logFormat | quote }}
+  MCP_AUDIT_REQUIRED: {{ $v.server.auditRequired | toString | quote }}
   {{- with $v.server.trustedProxies }}
   MCP_TRUSTED_PROXIES: {{ join "," . | quote }}
   {{- end }}

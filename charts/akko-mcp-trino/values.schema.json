@@ -198,6 +198,17 @@
             "json"
           ]
         },
+        "auditRequired": {
+          "type": "boolean",
+          "description": "MCP_AUDIT_REQUIRED: no tool call is served unless its audit line is written."
+        },
+        "auditRefusalsPerMinute": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
         "trustedProxies": {
           "type": "array",
           "items": {
@@ -297,6 +308,20 @@
             "null"
           ],
           "minimum": 0
+        },
+        "cancelTimeoutSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "exclusiveMinimum": 0
+        },
+        "maxPageBytes": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 2097152
         },
         "requestTimeoutSeconds": {
           "type": [
@@ -562,6 +587,14 @@
           "minimum": 1,
           "maximum": 1024
         },
+        "maxConcurrentCallsPerCaller": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0,
+          "maximum": 1024
+        },
         "rateLimitCallerPerMinute": {
           "type": [
             "integer",
@@ -598,6 +631,27 @@
             "null"
           ],
           "exclusiveMinimum": 0
+        },
+        "requestHeaderSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "requestBodySeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "readyKeepSeconds": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
         },
         "readyCacheSeconds": {
           "type": [

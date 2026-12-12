@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "akko-mcp-trino"
-version = "0.10.0"
+version = "0.10.1"
 description = "Read-only MCP server for Trino: nine tools, writes refused on the SQL tree, queries as the verified user (token exchange or impersonation) or one named identity, bounded rows and time, one audit line per call."
 readme = "README.md"
 license = "Apache-2.0"
@@ -45,7 +45,9 @@ dependencies = [
   "cryptography>=50.0.1",
   # Imported directly: its InsecureRequestWarning, which the server silences for an unverified
   # Trino (trino_client.quiet_unverified_trino). The Trino client brings it through requests.
-  "urllib3>=2.0,<3",
+  # 2.6.0: HTTPResponse.read1, with which trino_session reads a page piece by piece, and a
+  # compressed page decompressed only as far as it is read (CVE-2025-66471).
+  "urllib3>=2.6.0,<3",
 ]
 
 [project.optional-dependencies]
@@ -57,8 +59,8 @@ test = ["pytest", "pytest-cov"]
 dev = ["pytest", "pytest-cov", "ruff", "mypy", "pip-audit"]
 # The Apache Atlas context provider (providers/atlas), released with the core. `atlas` needs no
 # compiler (Basic and Knox); `atlas-kerberos` adds the Kerberos bindings, built from source.
-atlas = ["akko-mcp-trino-atlas==0.10.0"]
-atlas-kerberos = ["akko-mcp-trino-atlas[kerberos]==0.10.0"]
+atlas = ["akko-mcp-trino-atlas==0.10.1"]
+atlas-kerberos = ["akko-mcp-trino-atlas[kerberos]==0.10.1"]
 # MCP_OTEL=on: the OpenTelemetry SDK and its OTLP/HTTP exporter (no gRPC), at the release of the
 # OpenTelemetry API the MCP SDK brings.
 otel = ["opentelemetry-sdk>=1.45,<2", "opentelemetry-exporter-otlp-proto-http>=1.45,<2"]

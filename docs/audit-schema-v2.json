@@ -51,6 +51,25 @@
     "client_ip": {
       "type": "string"
     },
+    "client_ips": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "string"
+      }
+    },
+    "client_ips_cut": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "repeated": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "since": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
     "identity_mode": {
       "type": "string"
     },
@@ -199,6 +218,9 @@
       "type": "string"
     },
     "auth_required": {
+      "type": "boolean"
+    },
+    "audit_required": {
       "type": "boolean"
     },
     "trusted_proxies": {

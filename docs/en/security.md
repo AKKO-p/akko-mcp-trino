@@ -146,13 +146,16 @@ with its issuer, audience and expiry ([Identity](identity.md#token-verification)
 JWKS is the one network call of that check, and a token's `kid` header chooses which key is
 looked up, so the reads are bounded whatever the tokens say:
 
-- A token is verified in a worker thread: a slow or unreachable identity provider never holds
+- A token is verified out of the event loop: a slow or unreachable identity provider never holds
   up the other requests, those without a token included.
-- One read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` at most (5 by default). The keys are
-  kept `MCP_JWKS_CACHE_SECONDS` (300).
+- One read of the JWKS lasts `MCP_JWKS_TIMEOUT_SECONDS` at most (5 by default) in all, even when
+  the identity provider sends its answer byte by byte, and stops at 1 MiB. The keys are kept
+  `MCP_JWKS_CACHE_SECONDS` (300). A malformed entry of the JWKS is ignored, the others are kept.
 - The JWKS is read again at most once every `MCP_JWKS_MIN_REFRESH_SECONDS` (30), a failed read
   included. A token naming a key the server does not hold is refused without a read when the
-  last read is more recent than that. One read runs at a time, and nobody waits for it.
+  last read is more recent than that. One read runs at a time: a token whose key the server holds
+  does not wait for it; a token whose key is missing waits for its end, at most 1000 at once, so
+  that tokens which arrive together at a start or at a key rotation are all accepted.
 - A failed read keeps the keys already held: tokens signed with a known key are still
   accepted while the identity provider cannot be reached, and a token signed with a new key is
   accepted once a read succeeds.
@@ -195,6 +198,29 @@ server (an API gateway, an ingress controller or a service mesh with a shared or
 limit), keyed on the same subject. The real capacity limit stays in Trino: resource groups on the
 server's `TRINO_SOURCE` ([Operations](operations.md#scaling-and-resource-groups)), and the bound on
 calls at once of each replica (`MCP_MAX_CONCURRENT_CALLS`, refused `busy` past it).
+
+## Requests that never end
+
+A client that sends nothing, or never finishes what it sends, costs the server a connection and
+memory, before any token is verified for the first. Three bounds limit it:
+
+- a connection that sent no complete request (its headers) within `MCP_REQUEST_HEADER_SECONDS` (30)
+  is closed, on the MCP port and on the health port;
+- a request whose body is not received whole within `MCP_REQUEST_BODY_SECONDS` (30) is answered
+  `408`, and its connection closed;
+- a body larger than any call this server accepts is answered `413`, before it is read when its
+  `Content-Length` says so. The bound follows `MCP_MAX_SQL_CHARS`: 12 bytes a character (the most
+  JSON takes for one) and a margin, 1.6 MB with the defaults, which `--check` prints. With a tool
+  plugin, or an extension that adds tools, it is the MCP SDK's own limit, 4 MiB.
+
+With `MCP_AUTH_REQUIRED=true`, a request without a valid token is refused before its body is read.
+These bounds limit how long a client holds a connection, not how many it opens: a client that opens
+connections faster than they are closed can still use up the file descriptors of a pod, and the
+health port with them. And a verified caller that sends many bodies close to the size limit at
+once slows the calls of the others by a second or so, the time to parse them. Limit the connections
+and the requests of one address in what stands in front of the server
+(the ingress controller, the router, the load balancer), and let only it reach the MCP port
+(`networkPolicy` in the chart).
 
 ## Audit
 
