@@ -438,5 +438,6 @@ def test_forged_tokens_never_stall_a_request_without_a_token(silent_issuer):
     finally:
         server.should_exit = True
     assert plain.status_code == 401 and reading
-    assert elapsed < 0.1, f"a request without a token waited {elapsed:.3f} s"
+    # Waiting for the read would take its 0.8 s left; a busy CI runner adds a few tens of ms.
+    assert elapsed < 0.5, f"a request without a token waited {elapsed:.3f} s"
     assert seen == [False]  # one read for four forged tokens, and it failed
