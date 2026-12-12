@@ -1,5 +1,10 @@
 # Migrating
 
+## From 0.10.1 to 0.10.2
+
+Nothing changes: the same server, in images that carry the security updates of their base
+system. Pull the new image, or upgrade the chart to 0.4.3.
+
 ## From 0.10.0 to 0.10.1
 
 No setting changes its meaning, and nothing has to change. What an operator may notice:

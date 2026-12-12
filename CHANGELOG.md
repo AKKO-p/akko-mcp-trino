@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-12
+
+### Security
+- The images carry the security updates published since 0.10.1. Debian image: OpenSSL 3.5.10 (seven high advisories in 3.5.9), glibc, zstd and shadow, installed over the base image until a new one carries them. UBI 9 image: new base images, with OpenSSL 3.5.10, SQLite, zstd, json-glib, glibc and rpm updated. The server's code does not change.
+
 ### Added
 - `integration/limits/`: the server's limits checked against a real Trino on every change, in a container of the chart's memory limit: values kept as Trino means them, 32 calls at once with heavy answers, the three ways to stop, a write run once, readiness probes that leave Trino alone.
 - A nightly watch (`.github/workflows/watch.yml`) of the advisories published since the last change: the locks of `main` and the two images of the latest release. A finding is written in one open issue labelled `watch`.
@@ -13,6 +18,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 - The advisories ignored by the audit of the locks, with their reasons and review dates, are listed in one place, `scripts/audit.sh`.
+
+### Fixed
+- The nightly watch fails when it finds a vulnerability: its scans were piped into `tee` without `pipefail`, so a finding passed. A test now refuses any step of the workflows that pipes into `tee` without it.
 
 ## [0.10.1] - 2026-12-12
 
