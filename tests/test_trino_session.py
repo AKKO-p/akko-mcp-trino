@@ -281,6 +281,20 @@ def test_the_trino_client_reads_with_the_standard_library_never_orjson():
         tc._TrinoJson.loads("[" * 100_000 + "]" * 100_000)
 
 
+def test_every_answer_of_trino_goes_through_the_standard_reader(monkeypatch):
+    """If the Trino client ever read its answers another way, orjson could come back unseen."""
+    read = []
+
+    def loads(text):
+        read.append(text)
+        return json.loads(text)
+
+    monkeypatch.setattr(tc._TrinoJson, "loads", staticmethod(loads))
+    out, _ = asked(Coordinator([{"columns": [VARCHAR], "data": [["x"]]}]))
+    assert out["rows"] == [["x"]]
+    assert len(read) >= 2, "the first answer and the page were both read by the standard reader"
+
+
 def test_an_error_of_trino_sends_no_cancel():
     error = {"errorName": "SYNTAX_ERROR", "errorType": "USER_ERROR", "message": "no"}
     failed = Coordinator([{"error": error}])

@@ -6,6 +6,14 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `integration/limits/`: the server's limits checked against a real Trino on every change, in a container of the chart's memory limit: values kept as Trino means them, 32 calls at once with heavy answers, the three ways to stop, a write run once, readiness probes that leave Trino alone.
+- A nightly watch (`.github/workflows/watch.yml`) of the advisories published since the last change: the locks of `main` and the two images of the latest release. A finding is written in one open issue labelled `watch`.
+- The release holds the provenance of its Python packages as `provenance.intoto.jsonl`, for a verifier without a GitHub account.
+
+### Changed
+- The advisories ignored by the audit of the locks, with their reasons and review dates, are listed in one place, `scripts/audit.sh`.
+
 ## [0.10.1] - 2026-12-12
 
 ### Added

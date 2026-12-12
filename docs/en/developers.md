@@ -63,11 +63,12 @@ pip install --require-hashes -r requirements/build.txt -r requirements/dev.txt &
 ruff check akko_mcp_trino tests examples && ruff format akko_mcp_trino tests examples
 ruff check akko_mcp_trino --select D100,D101,D102,D103,D105,D107   # every public name documented
 mypy akko_mcp_trino           # the package ships py.typed and type-checks clean
-pip-audit --disable-pip --require-hashes -r requirements/image.txt -r requirements/dev.txt -r requirements/release.txt   # no known vulnerability in the locks
+bash scripts/audit.sh         # no known vulnerability in the locks, but the advisories it lists
 bash scripts/lock.sh check    # the locks match their sources (CONTRIBUTING.md, "Dependencies and locks")
 bash lint-vendor-neutral.sh   # fails if the package imports anything product-specific
 pytest                        # line or branch coverage below 100% fails the run
 integration/run.sh            # live: Keycloak, Trino and three servers in Docker, then removed
+integration/limits/run.sh     # live: values, memory under load, stops, writes, readiness, on a real Trino
 integration/names/run.sh      # live: the metadata tools on names such as orders$snapshots, then removed
 integration/execution/run.sh  # live: /ready on a frozen Trino, busy, the budgets, cancellation, the rate limit, then removed
 python -m build --no-isolation && twine check dist/*

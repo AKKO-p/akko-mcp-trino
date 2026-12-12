@@ -181,6 +181,15 @@ le tag de la release, une fois la version servie par PyPI. Il télécharge un se
 depuis la nouvelle version. L'empreinte est la ligne de `mcp-publisher_linux_amd64.tar.gz` dans son
 `registry_<version>_checksums.txt`.
 
+Le workflow `watch` tourne chaque nuit : `scripts/audit.sh` sur les verrous de `main`, et Grype sur
+les deux images de la dernière release (les vulnérabilités qui ont un correctif, hautes et
+critiques). Une découverte fait échouer l'exécution et s'écrit dans l'unique ticket ouvert
+étiqueté `watch` ; fermez-le une fois le correctif publié. Un avis qu'on ne peut pas encore
+corriger va dans la liste de `scripts/audit.sh`, avec sa raison et sa date de revue. Grype est
+épinglé comme `mcp-publisher` : `GRYPE_VERSION` et `GRYPE_SHA256` dans
+`.github/workflows/watch.yml`, l'empreinte étant la ligne de `grype_<version>_linux_amd64.tar.gz`
+dans le `checksums.txt` de la version.
+
 ## Pull requests
 
 1. Faites un fork, partez de `main` (`git checkout -b feat/mon-changement`).

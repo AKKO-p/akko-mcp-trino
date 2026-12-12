@@ -273,7 +273,9 @@ cosign verify-blob --bundle "akko-mcp-trino-$CHART.tgz.sigstore.json" \
 
 A Python package, from the release: `cosign verify-blob --bundle <file>.sigstore.json` with the
 same identity and issuer. Without cosign, `gh attestation verify oci://<image> --repo
-AKKO-p/akko-mcp-trino` checks the provenance with a GitHub account.
+AKKO-p/akko-mcp-trino` checks the provenance with a GitHub account. Without a GitHub account, the
+release also holds the provenance of its Python packages as `provenance.intoto.jsonl` (SLSA
+provenance, in-toto DSSE envelopes, one a line).
 
 ## Reporting a vulnerability
 
