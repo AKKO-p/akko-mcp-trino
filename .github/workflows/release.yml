@@ -426,6 +426,7 @@ jobs:
           CHARTS: ${{ needs.ref.outputs.charts }}
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           cd chart
           sha256sum -c ./*.tgz.sha256
           printf '%s' "$GH_TOKEN" | helm registry login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
