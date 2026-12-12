@@ -16,11 +16,11 @@ All notable changes to this project are documented here. The format follows
 - A nightly watch (`.github/workflows/watch.yml`) of the advisories published since the last change: the locks of `main` and the two images of the latest release. A finding is written in one open issue labelled `watch`.
 - The release holds the provenance of its Python packages as `provenance.intoto.jsonl`, for a verifier without a GitHub account.
 
-### Fixed
-- The nightly watch fails when it finds a vulnerability: its scans were piped into `tee` without `pipefail`, so a finding passed. A test now refuses any step of the workflows that pipes into `tee` without it.
-
 ### Changed
 - The advisories ignored by the audit of the locks, with their reasons and review dates, are listed in one place, `scripts/audit.sh`.
+
+### Fixed
+- The nightly watch fails when it finds a vulnerability: its scans were piped into `tee` without `pipefail`, so a finding passed. A test now refuses any step of the workflows that pipes into `tee` without it.
 
 ## [0.10.1] - 2026-12-12
 
