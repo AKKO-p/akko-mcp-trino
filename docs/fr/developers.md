@@ -65,11 +65,12 @@ pip install --require-hashes -r requirements/build.txt -r requirements/dev.txt &
 ruff check akko_mcp_trino tests examples && ruff format akko_mcp_trino tests examples
 ruff check akko_mcp_trino --select D100,D101,D102,D103,D105,D107   # chaque nom public documenté
 mypy akko_mcp_trino           # le paquet livre py.typed et passe la vérification de types
-pip-audit --disable-pip --require-hashes -r requirements/image.txt -r requirements/dev.txt -r requirements/release.txt   # aucune vulnérabilité connue dans les verrous
+bash scripts/audit.sh         # aucune vulnérabilité connue dans les verrous, hors les avis listés
 bash scripts/lock.sh check    # les verrous suivent leurs sources (CONTRIBUTING.fr.md, « Dépendances et verrous »)
 bash lint-vendor-neutral.sh   # échoue si le paquet importe quoi que ce soit de propre à un produit
 pytest                        # une couverture des lignes ou des branches sous 100 % fait échouer l'exécution
 integration/run.sh            # en conditions réelles : Keycloak, Trino et trois serveurs dans Docker, puis supprimés
+integration/limits/run.sh     # en conditions réelles : valeurs, mémoire en charge, arrêts, écritures, sondes, sur un vrai Trino
 integration/names/run.sh      # en conditions réelles : les tools de métadonnées sur des noms comme orders$snapshots, puis supprimés
 integration/execution/run.sh  # en conditions réelles : /ready sur un Trino figé, busy, les budgets, l'annulation, la limite de débit, puis supprimés
 python -m build --no-isolation && twine check dist/*

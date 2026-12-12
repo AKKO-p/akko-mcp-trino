@@ -120,16 +120,23 @@ jobs:
           path: .
           format: spdx-json
           output-file: sbom.spdx.json
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
+      - id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8  # v4.2.2
         with:
           subject-path: dist/*
+      # The same provenance as a release file, for a verifier that reads no GitHub attestation
+      # (slsa-verifier, OpenSSF Scorecard): the DSSE envelope of the bundle, one JSON a line.
+      - name: provenance of the packages as an in-toto file
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: jq -c .dsseEnvelope "$BUNDLE" > provenance.intoto.jsonl
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab  # v4.1.4
         with:
           cosign-release: v3.1.4
       # A Sigstore bundle beside each package: cosign verify-blob checks it offline.
       - name: sign each package (cosign, keyless)
         run: for f in dist/*; do cosign sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
-      - run: gh release upload "$TAG" dist/* sbom.spdx.json --clobber
+      - run: gh release upload "$TAG" dist/* sbom.spdx.json provenance.intoto.jsonl --clobber
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.ref.outputs.tag }}

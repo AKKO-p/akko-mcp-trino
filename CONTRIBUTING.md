@@ -189,6 +189,14 @@ unless its archive matches `MCP_PUBLISHER_SHA256`. Dependabot cannot follow it: 
 both from the new release. The hash is the `mcp-publisher_linux_amd64.tar.gz` line of its
 `registry_<version>_checksums.txt`.
 
+The `watch` workflow runs every night: `scripts/audit.sh` on the locks of `main`, and Grype on the
+two images of the latest release (the vulnerabilities that have a fix, high and critical). A
+finding fails the run and is written in the one open issue labelled `watch`; close it once the
+fix is released. An advisory that cannot be fixed yet goes in the list of `scripts/audit.sh`,
+with its reason and the date it is reviewed by. Grype is pinned like `mcp-publisher`:
+`GRYPE_VERSION` and `GRYPE_SHA256` in `.github/workflows/watch.yml`, the hash being the
+`grype_<version>_linux_amd64.tar.gz` line of the release's `checksums.txt`.
+
 ## Pull requests
 
 1. Fork, branch from `main` (`git checkout -b feat/my-change`).
