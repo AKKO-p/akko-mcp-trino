@@ -6,6 +6,11 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.10.3] - 2026-12-16
+
+### Security
+- The images carry the security updates published since 0.10.2, found by the nightly watch. Debian image: shadow 4.17.5 (`login.defs`, `passwd`; one high advisory in 4.17.4), installed over the base image. UBI 9 image: new base images, with expat 2.5.0-9.el9_9.11 (one high advisory in el9_9.8) and glibc updated; the final stage checks expat at its exact version. The server's code does not change.
+
 ## [0.10.2] - 2026-12-12
 
 ### Security
