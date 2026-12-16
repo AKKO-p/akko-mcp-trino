@@ -17,15 +17,15 @@
 # that gssapi and krb5 compile against. The final stage is the minimal Python image: the same
 # Python and the same Kerberos libraries, without a compiler or a package manager beyond microdnf.
 # ubi-minimal and ubi-micro have no Python 3.12, and installing it would need the network.
-ARG BUILD_BASE=registry.access.redhat.com/ubi9/python-312:1-1797002429@sha256:9c7e6a5e42dd72a44fd29b143323507c53384488ec320d6414fefef4deb01b9c
-ARG BASE=registry.access.redhat.com/ubi9/python-312-minimal:9.9-1796907195@sha256:991a86cce2521b609c0e5f887a3630ca0b1c61bf47e7fb49db37bb406c7b6a25
+ARG BUILD_BASE=registry.access.redhat.com/ubi9/python-312:1-1797267368@sha256:dce267d27032edabc2c78689933c4687a6a0d884a470705e9c8d2ef4650059c5
+ARG BASE=registry.access.redhat.com/ubi9/python-312-minimal:9.9-1797407934@sha256:ceac3ecf2307d2c6fa8123f75d1352e14ea6432fa269add63de8d5d1858299f8
 
 FROM ${BUILD_BASE} AS build
 USER 0
 # No system package is installed: the base image brings the compiler and the Kerberos headers. Each
 # one the build relies on is checked at its exact version, as the Dockerfile pins its apt packages,
 # so that a new base image that moves one fails here (CONTRIBUTING.md says how to move them).
-RUN rpm -q python3.12-3.12.16-2.el9_9 gcc-11.5.0-17.el9_9 glibc-devel-2.34-290.el9_9 \
+RUN rpm -q python3.12-3.12.16-2.el9_9 gcc-11.5.0-17.el9_9 glibc-devel-2.34-290.el9_9.2 \
       krb5-devel-1.21.1-10.el9_9.2
 WORKDIR /src
 COPY pyproject.toml README.md LICENSE NOTICE ./
@@ -53,8 +53,9 @@ LABEL org.opencontainers.image.title="akko-mcp-trino" \
 USER 0
 # The Kerberos libraries gssapi and krb5 load (ATLAS_AUTH=kerberos) are in the base image, at the
 # version the build stage compiled against: checked, as in the build stage.
-RUN rpm -q python3.12-3.12.16-2.el9_9 glibc-2.34-290.el9_9.2 krb5-libs-1.21.1-10.el9_9.2 \
-      keyutils-libs-1.6.3-1.el9 libcom_err-1.46.5-8.el9 openssl-libs-3.5.10-1.el9_9
+RUN rpm -q python3.12-3.12.16-2.el9_9 glibc-2.34-290.el9_9.3 krb5-libs-1.21.1-10.el9_9.2 \
+      keyutils-libs-1.6.3-1.el9 libcom_err-1.46.5-8.el9 openssl-libs-3.5.10-1.el9_9 \
+      expat-2.5.0-9.el9_9.11
 # Every dependency from the lock, wheels only, with its hashes, from the wheelhouse alone; the core
 # and the Atlas provider without dependencies; the kerberos extra from the wheels of the build
 # stage only. pip check fails the build if the lock misses a dependency one of them declares. They
