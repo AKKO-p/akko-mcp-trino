@@ -286,7 +286,7 @@ def build_server(
         if config.otel == "on":
             middleware.append(spans.server_spans(config.trino_identity_mode, config.transport))
         # Inside the binding: the line of a call no tool ran for says what the request said.
-        middleware.append(unrun_calls(audit, metrics, known))
+        middleware.append(unrun_calls(audit, metrics, known, config.trino_identity_mode))
     # The loop is only built here: its thread starts once every tool is registered.
     loop = ContextLoop()
     context = None

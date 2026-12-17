@@ -171,7 +171,7 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
     expected = {
         "trace-context-meta": ("jwt", client, "the client's _meta"),
         "trace-context-header-untrusted": (
-            "jwt",
+            "untrusted",
             none,
             "a header from a peer not trusted: ignored",
         ),
@@ -181,7 +181,9 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
         "trace-context-none": ("jwt", none, "no context: none made up"),
     }
     for rid, (server, ids, what) in expected.items():
-        calls = [line for line in lines.get(server, []) if line.get("request_id") == rid]
+        # A server that trusts no proxy made the call's request id: the one it answered with.
+        key = sent[rid].get("echoed") if server == "untrusted" else rid
+        calls = [line for line in lines.get(server, []) if line.get("request_id") == key]
         check(
             f"{rid}: {what}, trace_origin {ids[2] or '(empty)'}",
             len(calls) == 1
@@ -189,6 +191,14 @@ def verify_trace_context(lines: dict[str, list[dict]], sent: dict) -> None:
             and calls[0]["ok"] is True,
             calls,
         )
+    untrusted = sent["trace-context-header-untrusted"]
+    check(
+        "a server that trusts no proxy makes its own request id, never the client's",
+        untrusted.get("echoed", "trace-context-header-untrusted")
+        not in ("", "trace-context-header-untrusted")
+        and len(untrusted["echoed"]) == 32,
+        untrusted,
+    )
     meta = sent["trace-context-meta"]["meta_sent"]
     check(
         "the client's injector sent traceparent, tracestate and baggage",

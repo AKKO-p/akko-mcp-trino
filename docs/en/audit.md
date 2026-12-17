@@ -82,7 +82,8 @@ jq '{ts, subject, client_id, trino_user, tool, ok, error, duration_ms, query_ids
 ```
 
 A request refused before any tool has a line too, with its reason: at the door, by the server's
-limits, and for a tool call the server does not take (`unknown_tool`, `invalid_arguments`):
+limits, for a tool call the server does not take (`unknown_tool`, `invalid_arguments`), and for one
+cancelled before its tool ran (`cancelled`):
 
 ```bash
 jq -c 'select(.event == "refused") | {ts, request_id, reason, status, client_ip}' audit.jsonl

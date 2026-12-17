@@ -26,8 +26,8 @@ export TRINO_SHARED_SECRET="$(secret)" KEYCLOAK_ADMIN_PASSWORD="$(secret)"
 export TRACE_MYSQL_PASSWORD="$(secret)"
 export TRACE_RANGER="$TRACE_OUT/ranger"
 compose() { docker compose -f compose.yaml -f trace/compose.yaml "$@"; }
-SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge mcp-quiet
-  mcp-log-error mcp-log-debug mcp-otel mcp-otel-agent mcp-otel-off"
+SERVERS="mcp-jwt mcp-stateful mcp-impersonation mcp-service mcp-service-token mcp-edge
+  mcp-untrusted mcp-quiet mcp-log-error mcp-log-debug mcp-otel mcp-otel-agent mcp-otel-off"
 RANGER_SERVERS="mcp-ranger mcp-ranger24"
 wants() { [ "$TRACE_STEPS" = "all" ] || [[ ",$TRACE_STEPS," == *,$1,* ]]; }
 failed=0

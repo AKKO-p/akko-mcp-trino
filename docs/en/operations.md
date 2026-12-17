@@ -198,7 +198,7 @@ of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line)
 | Field | Meaning |
 |---|---|
 | `ts`, `event` | when the line was written (the end of the call), and `tool_call` |
-| `request_id` | the `X-Request-Id` sent by the proxy or gateway in front of the server, when it is a plain identifier (letters, digits, `.`, `_`, `:`, `-`, at most 128 characters), or one the server generated; every response of the MCP endpoint echoes it. A call over stdio gets its own |
+| `request_id` | the `X-Request-Id` sent by a proxy or gateway of `MCP_TRUSTED_PROXIES` in front of the server, when it is a plain identifier (letters, digits, `.`, `_`, `:`, `-`, at most 128 characters), or one the server generated (a client's own header is never read: the id goes to Trino with the call's queries); every response of the MCP endpoint echoes it. A call over stdio gets its own |
 | `tool` | the tool called |
 | `subject` | the verified caller, from `MCP_JWT_USER_CLAIM`; empty when no token was verified (`MCP_AUTH_ENABLED=false`, stdio without `MCP_USER_TOKEN`) |
 | `client_id` | the application the token was issued to, the first of `MCP_JWT_CLIENT_CLAIMS` the token carries (`azp`, then `client_id`); verified with the token, empty without one |
@@ -252,7 +252,7 @@ An example line, a request without a token, the fifth line of its process:
 | `reason` | why, a stable code from the table below |
 | `status` | the HTTP status of the answer; `0` over stdio, and for a tool call refused by the server's limits, which is answered within MCP |
 | `tool` | only for a tool call refused before its tool ran: the tool asked for, as the client named it (printable, 64 characters at most, for a tool the server does not expose) |
-| `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin` | only for a tool call refused before its tool ran, after `tool`: as for a call, so that the refusal joins the client's log and its trace |
+| `mcp_client`, `identity_mode`, `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`, `token_id` | only for a tool call refused before its tool ran, after `tool`, and then always: as for a call, so that the refusal joins the client's log, its trace and its token. The schema requires them on a `refused` line that names a `tool` |
 | `client_ip` | as for a call |
 | `repeated`, `since`, `client_ips`, `client_ips_cut` | only on the line that counts refusals not written one by one (below) |
 | `audit_version`, `instance`, `seq`, `transport`, `server` | as for a call: a refusal takes its number in the same sequence |
@@ -287,6 +287,7 @@ An example line, a request without a token, the fifth line of its process:
 | `rate_limited` | 0 | a tool call past the caller's or the application's rate (`MCP_RATE_LIMIT_*`); the agent receives a tool error of `kind` `rate_limited` with `retry_after_seconds` |
 | `unknown_tool` | 0 | a tool call for a tool the server does not expose; the MCP SDK answers it, and no tool runs |
 | `invalid_arguments` | 0 | a tool call whose arguments the tool's signature refuses (a missing, unknown or mistyped argument), or a call the SDK refuses before any tool runs; the MCP SDK answers it |
+| `cancelled` | 0 | a tool call its client cancelled before its tool ran; a call cancelled once its tool ran has its own line, `error` `cancelled`, and no other |
 
 One reason and one verified caller write at most `MCP_AUDIT_REFUSALS_PER_MINUTE` (600) lines a
 minute; the requests without a verified caller count together. The others of that minute are
@@ -346,7 +347,9 @@ whatever `X-Forwarded-For` says: a header a client wrote is never taken for an a
 ingress, a router or a gateway, set `MCP_TRUSTED_PROXIES` to their addresses, as CIDR (chart:
 `server.trustedProxies`). The server then reads `X-Forwarded-For` from the right, skips the
 trusted proxies, and keeps the first address that is not one; a malformed entry stops the reading
-at the last trusted hop.
+at the last trusted hop. The same rule holds for `X-Request-Id` and `traceparent`: read from a
+trusted proxy only, never from a client, which could otherwise choose the id a call goes to Trino
+with.
 
 ### Joining Trino's history
 
@@ -460,7 +463,7 @@ audit line say who called.
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr kept by the host | `json`, read by the cluster's collector |
 | `MCP_EXTENSIONS` | none (the core tags every query) | `token-policy` when the identity provider gives scopes |
-| `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id` |
+| `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id`, read from them only |
 | identity | `service`, announced at start | `jwt` or `impersonation`, the door strict; `service` only for a named technical account |
 | health port | none (stdio) | `networkPolicy.enabled: true`, `/metrics` open to Prometheus only |
 | OpenTelemetry | `MCP_OTEL=off` | `off`, or `on` with the `otel` extra and the platform's collector (see [OpenTelemetry](#opentelemetry)) |

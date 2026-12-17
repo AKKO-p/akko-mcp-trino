@@ -224,11 +224,12 @@ and the requests of one address in what stands in front of the server
 
 ## Audit
 
-Every tool call writes one audit line, keyed by `X-Request-Id`, and so does every request refused
+Every tool call writes one audit line, keyed by its request id (the `X-Request-Id` of a trusted
+proxy, else one the server makes), and so does every request refused
 before a tool runs: no token, a token refused (with the reason: expired, another audience, a bad
 signature...), a client or a scope an extension refuses, a host, a body or a session the transport
-refuses, a call the server's limits refuse, a tool the server does not expose or arguments its
-tool does not take. Each line says when (`ts`, UTC), from which address, and, for a call, who called, under
+refuses, a call the server's limits refuse, a tool the server does not expose, arguments its
+tool does not take, or a call cancelled before its tool ran. Each line says when (`ts`, UTC), from which address, and, for a call, who called, under
 which identity Trino ran its queries and with which query ids. No line holds the token, a claim of
 a token that was not verified, or the SQL text. The server sends no telemetry to anyone.
 [Operations](operations.md#audit-and-logs) gives every field and every reason.

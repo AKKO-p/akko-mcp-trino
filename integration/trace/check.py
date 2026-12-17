@@ -35,6 +35,7 @@ SERVERS = {
     "service-token": "http://mcp-service-token:3000/mcp",
     "service": "http://mcp-service:3000/mcp",
     "edge": "http://mcp-edge:3000/mcp",
+    "untrusted": "http://mcp-untrusted:3000/mcp",
     "quiet": "http://mcp-quiet:3000/mcp",
     "log-error": "http://mcp-log-error:3000/mcp",
     "log-debug": "http://mcp-log-debug:3000/mcp",
@@ -178,15 +179,27 @@ async def traced_call(
     url: str, request_id: str, bearer: str, meta, headers: dict, sql: str = CANARY_SQL
 ) -> dict:
     """One execute_query of ``sql`` with ``meta`` in its _meta and ``headers`` on every HTTP
-    request."""
+    request; ``echoed`` is the request id the server answered the call with."""
     http = create_mcp_http_client(
         headers={"X-Request-Id": request_id, "Authorization": f"Bearer {bearer}", **headers}
     )
+    echoed: list[str] = []
+
+    async def kept(response):
+        echoed.append(response.headers.get("x-request-id", ""))
+
+    http.event_hooks["response"].append(kept)
     async with streamable_http_client(url, http_client=http) as (read, write, *_):
         async with ClientSession(read, write) as s:
             await s.initialize()
+            echoed.clear()  # the call's own exchanges only
             reply = await s.call_tool("execute_query", {"sql": sql}, meta=meta)
-            return {"meta_sent": meta, "headers_sent": headers, "reply_ok": not reply.is_error}
+            return {
+                "meta_sent": meta,
+                "headers_sent": headers,
+                "reply_ok": not reply.is_error,
+                "echoed": echoed[0] if echoed else "",
+            }
 
 
 def invalid_count(server: str) -> float:
@@ -200,13 +213,14 @@ def invalid_count(server: str) -> float:
 
 def step_trace_context() -> None:
     """The trace context: the client's traceparent in _meta, a gateway's header from a trusted
-    proxy only, an invalid value ignored and counted."""
+    proxy only, an invalid value ignored and counted. A server that trusts no proxy takes
+    neither the traceparent nor the X-Request-Id a client sends."""
     alice = token("alice")
     gateway = {"traceparent": f"00-{GATEWAY_TRACE}-{GATEWAY_SPAN}-01"}
     before = invalid_count("mcp-jwt")
     runs = [
         ("trace-context-meta", "jwt", client_meta(), {}),
-        ("trace-context-header-untrusted", "jwt", None, gateway),
+        ("trace-context-header-untrusted", "untrusted", None, gateway),
         ("trace-context-edge", "edge", None, gateway),
         ("trace-context-meta-over-edge", "edge", client_meta(), gateway),
         ("trace-context-invalid", "jwt", {"traceparent": "00-not-a-trace-context-01"}, {}),

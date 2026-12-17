@@ -2,15 +2,18 @@
 
 * A ``tools/call`` the MCP SDK refuses before any tool runs (an unknown tool, arguments the
   tool's signature refuses) leaves a ``refused`` line, ``unknown_tool`` or
-  ``invalid_arguments``; a call whose tool ran, or a guard refused, leaves no second one.
-* A tool call refused before its tool ran names its request as a call's line does: the
-  JSON-RPC id, the protocol revision, the session digest and the trace.
+  ``invalid_arguments``, and one cancelled before its tool ran a ``cancelled`` one; a call
+  whose tool ran, or a guard refused, leaves no second one.
+* A tool call refused before its tool ran names its request as a call's line does: the MCP
+  client, the identity mode, the JSON-RPC id, the protocol revision, the session digest, the
+  trace and the token id; the schema requires them on such a line.
 * Every line names the server that wrote it (``server``), and the published schema declares
   every field the server writes, on every kind of line.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from pathlib import Path
@@ -24,12 +27,15 @@ from mcp import Client
 from akko_mcp_trino.audit import (
     CORE_FIELDS,
     SERVER,
+    TOOL_REFUSAL_FIELDS,
     InMemoryAudit,
     LoggingAudit,
     RefusalEvent,
     note,
+    reset_current_mcp_client,
     reset_current_rpc,
     reset_current_trace,
+    set_current_mcp_client,
     set_current_rpc,
     set_current_trace,
 )
@@ -40,6 +46,7 @@ from akko_mcp_trino.lifecycle import start_fields
 from akko_mcp_trino.metrics import Metrics
 from akko_mcp_trino.server import build_server
 from akko_mcp_trino.tools import (
+    CANCELLED,
     INVALID_ARGUMENTS,
     UNKNOWN_TOOL,
     audited,
@@ -100,7 +107,9 @@ def test_a_call_the_sdk_refuses_before_any_tool_leaves_one_refused_line():
     ]
     for line in lines:
         assert line["event"] == "refused" and line["request_id"]
-        assert line["rpc_id"] and line["protocol_version"]
+        assert line["rpc_id"] and line["protocol_version"] and line["mcp_client"]
+        assert line["identity_mode"] == core_config().trino_identity_mode
+        assert set(TOOL_REFUSAL_FIELDS) <= set(line)
     assert _refusals(metrics, INVALID_ARGUMENTS) == 2 and _refusals(metrics, UNKNOWN_TOOL) == 1
 
 
@@ -128,23 +137,46 @@ def test_a_guard_that_wrote_its_refusal_leaves_no_second_line():
     assert sink.events == []
 
 
-def test_a_failure_before_any_tool_is_written_and_raised_and_a_client_gone_is_not():
+def test_a_failure_before_any_tool_is_written_and_raised():
     sink = InMemoryAudit()
-    watch = unrun_calls(sink, None, {"execute_query"})
+    watch = unrun_calls(sink, None, {"execute_query"}, "service")
 
     async def fails(ctx):
         raise ValueError("no tool ran")
 
-    async def gone(ctx):
-        raise anyio.get_cancelled_exc_class()()
-
     with pytest.raises(ValueError):
         anyio.run(watch, _ctx(params={"name": "execute_query"}), fails)
     (line,) = [event.as_dict() for event in sink.events]
-    assert line["reason"] == INVALID_ARGUMENTS
-    with pytest.raises(BaseException):
+    assert line["reason"] == INVALID_ARGUMENTS and line["identity_mode"] == "service"
+
+
+def test_a_call_cancelled_before_its_tool_ran_leaves_one_cancelled_line():
+    sink, metrics = InMemoryAudit(), Metrics()
+    watch = unrun_calls(sink, metrics, {"execute_query"})
+
+    async def gone(ctx):
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
         anyio.run(watch, _ctx(params={"name": "execute_query"}), gone)
-    assert len(sink.events) == 1, "a request whose client left writes nothing here"
+    (line,) = [event.as_dict() for event in sink.events]
+    assert (line["reason"], line["status"], line["tool"]) == (CANCELLED, 0, "execute_query")
+    assert _refusals(metrics, CANCELLED) == 1
+
+
+def test_a_call_cancelled_once_its_tool_ran_has_only_its_own_line():
+    sink = InMemoryAudit()
+    tool = audited(sink, lambda: "{}", name="quick")
+    watch = unrun_calls(sink, None, {"quick"})
+
+    async def ran_then_gone(ctx):
+        await tool()
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        anyio.run(watch, _ctx(params={"name": "quick"}), ran_then_gone)
+    (line,) = [event.as_dict() for event in sink.events]
+    assert line["event"] == "tool_call", "never two lines for one call"
 
 
 def test_any_other_method_and_a_name_that_is_no_text_pass_as_they_are():
@@ -187,20 +219,22 @@ def test_without_a_sink_the_refusal_is_counted_and_a_failing_sink_is_said(caplog
 def test_a_call_the_gate_refuses_names_its_request_and_its_trace():
     sink = InMemoryAudit()
     gate = CallGate(1, caller_per_minute=60, caller_burst=1)
-    tool = audited(sink, lambda: "{}", name="quick", gate=gate)
 
     async def twice() -> None:
         await tool()
         await tool()
 
+    tool = audited(sink, lambda: "{}", name="quick", gate=gate, identity_mode="impersonation")
     tokens = (
-        set_current_principal(Principal(subject="alice", client_id="desk")),
+        set_current_principal(Principal(subject="alice", client_id="desk", token_id="jti-1")),
         set_current_rpc("2026-07-28", 9),
         set_current_trace(*TRACE),
+        set_current_mcp_client("agent/1.0"),
     )
     try:
         anyio.run(twice)
     finally:
+        reset_current_mcp_client(tokens[3])
         reset_current_trace(tokens[2])
         reset_current_rpc(tokens[1])
         reset_current_principal(tokens[0])
@@ -208,6 +242,12 @@ def test_a_call_the_gate_refuses_names_its_request_and_its_trace():
     assert refused["reason"] == "rate_limited" and refused["tool"] == "quick"
     assert (refused["protocol_version"], refused["rpc_id"]) == ("2026-07-28", "9")
     assert (refused["trace_id"], refused["parent_span_id"], refused["trace_origin"]) == TRACE
+    assert (refused["mcp_client"], refused["identity_mode"], refused["token_id"]) == (
+        "agent/1.0",
+        "impersonation",
+        "jti-1",
+    )
+    assert list(refused)[-len(TOOL_REFUSAL_FIELDS) - 1 :] == ["tool", *TOOL_REFUSAL_FIELDS]
 
 
 def test_the_line_that_counts_refusals_names_no_request():
@@ -237,7 +277,7 @@ def test_the_line_that_counts_refusals_names_no_request():
     audit.stop("signal")
     summary = lines[1]
     assert summary["repeated"] == 2
-    for key in ("tool", "rpc_id", "trace_id", "protocol_version", "mcp_session"):
+    for key in ("tool", *TOOL_REFUSAL_FIELDS):
         assert key not in summary, key
 
 
@@ -303,3 +343,15 @@ def test_a_line_without_its_server_is_no_line_of_the_schema():
     del line["server"]
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.Draft202012Validator(SCHEMA).validate(line)
+
+
+@pytest.mark.parametrize("field", TOOL_REFUSAL_FIELDS)
+def test_a_refused_tool_call_without_a_field_of_its_request_is_no_line_of_the_schema(field):
+    lines = _written(f"refused-{field}")
+    line = next(line for line in lines if line["event"] == "refused" and "tool" in line)
+    jsonschema.Draft202012Validator(SCHEMA).validate(line)
+    del line[field]
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.Draft202012Validator(SCHEMA).validate(line)
+    door = next(line for line in lines if line["event"] == "refused" and "tool" not in line)
+    jsonschema.Draft202012Validator(SCHEMA).validate(door)  # a refusal at the door names none

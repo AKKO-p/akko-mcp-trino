@@ -2,17 +2,28 @@
 
 ## From 0.10.3 to the next release
 
-No setting changes. What a reader of the audit trail may notice:
+No setting changes its meaning. One rule does: where the request id comes from.
+
+- **`X-Request-Id` is read from a trusted proxy only**, as `traceparent` already was. A gateway
+  that sets it must be listed in `MCP_TRUSTED_PROXIES` (chart: `server.trustedProxies`), or the
+  server makes its own id, echoed on the response as before. Behind a gateway that is not
+  listed, the audit lines, Trino's trace token, client info and client tags no longer carry the
+  gateway's id: list the gateway, or join the trails on the id the server echoes. A client that
+  set its own `X-Request-Id` to find its line now reads the id from the response header.
+
+What a reader of the audit trail may notice:
 
 - **`server` on every line**, after `transport`, always `akko-mcp-trino`. The schema
   (`docs/audit-schema-v2.json`) now requires it: validate the lines of 0.10 against the schema of
   their release. A parser that keys the store on `instance` and `seq` may add `server`.
 - **New `refused` reasons.** `unknown_tool` and `invalid_arguments`: a `tools/call` the MCP SDK
-  answered itself, which left no line before. An alert on every `refused` line sees more of them,
+  answered itself, which left no line before; `cancelled`: a call its client cancelled before its
+  tool ran. An alert on every `refused` line sees more of them,
   most from agents that guess a tool or an argument.
-- **Longer `refused` lines for a tool call.** After `tool`: `protocol_version`, `rpc_id`,
-  `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`. The refusals at the door do not
-  change.
+- **Longer `refused` lines for a tool call.** After `tool`: `mcp_client`, `identity_mode`,
+  `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`,
+  `token_id`, the same fields and order as akko-mcp-atlas. The schema requires them on a
+  `refused` line that names a `tool`. The refusals at the door do not change.
 - **`server_start`** has `limits.max_concurrent_calls_per_caller` and `trino.user`.
 - **`X-Trino-Client-Info`** past 1 KiB keeps `subject` and `request_id` and drops the declared
   fields first.

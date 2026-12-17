@@ -204,7 +204,7 @@ arrivés avec 0.10.0 (version 2 de la ligne) :
 | Champ | Sens |
 |---|---|
 | `ts`, `event` | quand la ligne a été écrite (la fin de l'appel), et `tool_call` |
-| `request_id` | le `X-Request-Id` envoyé par la passerelle placée devant le serveur, quand c'est un identifiant simple (lettres, chiffres, `.`, `_`, `:`, `-`, 128 caractères au plus), ou celui que le serveur a créé ; chaque réponse de l'endpoint MCP le renvoie. Un appel en stdio reçoit le sien |
+| `request_id` | le `X-Request-Id` envoyé par une passerelle de `MCP_TRUSTED_PROXIES` placée devant le serveur, quand c'est un identifiant simple (lettres, chiffres, `.`, `_`, `:`, `-`, 128 caractères au plus), ou celui que le serveur a créé (l'en-tête d'un client n'est jamais lu : l'identifiant part vers Trino avec les requêtes de l'appel) ; chaque réponse de l'endpoint MCP le renvoie. Un appel en stdio reçoit le sien |
 | `tool` | le tool appelé |
 | `subject` | l'appelant vérifié, d'après `MCP_JWT_USER_CLAIM` ; vide quand aucun token n'a été vérifié (`MCP_AUTH_ENABLED=false`, stdio sans `MCP_USER_TOKEN`) |
 | `client_id` | l'application à qui le token a été délivré, le premier claim de `MCP_JWT_CLIENT_CLAIMS` que porte le token (`azp`, puis `client_id`) ; vérifié avec le token, vide sans token |
@@ -260,7 +260,7 @@ requête sans token, la cinquième ligne de son processus :
 | `reason` | pourquoi, un code stable du tableau ci-dessous |
 | `status` | le statut HTTP de la réponse ; `0` en stdio, et pour un appel de tool refusé par les limites du serveur, auquel il est répondu dans MCP |
 | `tool` | seulement pour un appel de tool refusé avant que son tool s'exécute : le tool demandé, tel que le client l'a nommé (imprimable, 64 caractères au plus, pour un tool que le serveur n'expose pas) |
-| `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin` | seulement pour un appel de tool refusé avant que son tool s'exécute, après `tool` : comme pour un appel, pour que le refus rejoigne le journal du client et sa trace |
+| `mcp_client`, `identity_mode`, `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`, `token_id` | seulement pour un appel de tool refusé avant que son tool s'exécute, après `tool`, et alors toujours : comme pour un appel, pour que le refus rejoigne le journal du client, sa trace et son token. Le schéma les exige sur une ligne `refused` qui nomme un `tool` |
 | `client_ip` | comme pour un appel |
 | `repeated`, `since`, `client_ips`, `client_ips_cut` | seulement sur la ligne qui compte les refus non écrits un à un (ci-dessous) |
 | `audit_version`, `instance`, `seq`, `transport`, `server` | comme pour un appel : un refus prend son numéro dans la même suite |
@@ -295,6 +295,7 @@ requête sans token, la cinquième ligne de son processus :
 | `rate_limited` | 0 | un appel de tool au-delà du débit de l'appelant ou de l'application (`MCP_RATE_LIMIT_*`) ; l'agent reçoit une erreur de tool de `kind` `rate_limited` avec `retry_after_seconds` |
 | `unknown_tool` | 0 | un appel d'un tool que le serveur n'expose pas ; le SDK MCP y répond, et aucun tool ne s'exécute |
 | `invalid_arguments` | 0 | un appel de tool dont la signature du tool refuse les arguments (un argument manquant, inconnu ou mal typé), ou un appel que le SDK refuse avant tout tool ; le SDK MCP y répond |
+| `cancelled` | 0 | un appel de tool que son client a annulé avant que son tool s'exécute ; un appel annulé une fois son tool lancé a sa propre ligne, `error` `cancelled`, et aucune autre |
 
 Une même raison et un même appelant vérifié écrivent au plus `MCP_AUDIT_REFUSALS_PER_MINUTE` (600)
 lignes par minute ; les requêtes sans appelant vérifié comptent ensemble. Les autres refus de la
@@ -356,7 +357,9 @@ Sans `MCP_TRUSTED_PROXIES`, `client_ip` est l'adresse du pair de la connexion TC
 ingress, un routeur ou une passerelle, posez `MCP_TRUSTED_PROXIES` à leurs adresses, en CIDR
 (chart : `server.trustedProxies`). Le serveur lit alors `X-Forwarded-For` depuis la droite, saute
 les proxys de confiance et garde la première adresse qui n'en est pas un ; une entrée illisible
-arrête la lecture au dernier proxy de confiance.
+arrête la lecture au dernier proxy de confiance. La même règle vaut pour `X-Request-Id` et
+`traceparent` : lus d'un proxy de confiance seulement, jamais d'un client, qui pourrait sinon
+choisir l'identifiant avec lequel un appel part vers Trino.
 
 ### Rejoindre l'historique de Trino
 
@@ -474,7 +477,7 @@ info, `subject`) et la ligne d'audit disent qui a appelé.
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr gardé par l'hôte | `json`, lu par le collecteur du cluster |
 | `MCP_EXTENSIONS` | aucun (le cœur étiquette chaque requête) | `token-policy` quand le fournisseur d'identité donne des scopes |
-| `MCP_TRUSTED_PROXIES` | aucun | le contrôleur d'ingress ou le routeur ; la bordure pose `X-Request-Id` |
+| `MCP_TRUSTED_PROXIES` | aucun | le contrôleur d'ingress ou le routeur ; la bordure pose `X-Request-Id`, lu d'eux seuls |
 | identité | `service`, annoncé au démarrage | `jwt` ou `impersonation`, porte stricte ; `service` seulement pour un compte technique nommé |
 | port de santé | aucun (stdio) | `networkPolicy.enabled: true`, `/metrics` ouvert à Prometheus seul |
 | OpenTelemetry | `MCP_OTEL=off` | `off`, ou `on` avec l'extra `otel` et le collecteur de la plateforme (voir [OpenTelemetry](#opentelemetry)) |

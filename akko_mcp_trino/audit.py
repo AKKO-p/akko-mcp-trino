@@ -81,16 +81,21 @@ DEFAULT_REFUSALS_PER_MINUTE = 600
 REFUSALS_WINDOW_SECONDS = 60.0
 # The addresses the line that counts refusals names; the others are counted.
 REPEATED_ADDRESSES = 20
-# The fields of a refused tool call that name its request: the line that counts refusals has none.
-PER_REQUEST = (
-    "tool",
+# The fields of a tool call's request that its ``refused`` line carries after ``tool``, as the
+# line of a call that ran does; the same as akko-mcp-atlas, for one SIEM parser.
+TOOL_REFUSAL_FIELDS = (
+    "mcp_client",
+    "identity_mode",
     "protocol_version",
     "rpc_id",
     "mcp_session",
     "trace_id",
     "parent_span_id",
     "trace_origin",
+    "token_id",
 )
+# The fields of a refused tool call that name its request: the line that counts refusals has none.
+PER_REQUEST = ("tool", *TOOL_REFUSAL_FIELDS)
 
 # What a line says it is.
 TOOL_CALL = "tool_call"
@@ -553,9 +558,9 @@ class RefusalEvent:
     A tool call refused before its tool ran (by the server's limits, ``busy``,
     ``rate_limited``, or for a tool or arguments the server does not take) is answered within
     MCP, not by an HTTP status: its ``status`` is 0, as over stdio, and its line names the
-    ``tool``, then what the client declared of the request and the trace it belongs to, as a
-    call's line does (``protocol_version``, ``rpc_id``, ``mcp_session``, ``trace_id``,
-    ``parent_span_id``, ``trace_origin``); a refusal at the door names none of them."""
+    ``tool``, then the request as a call's line names it (`TOOL_REFUSAL_FIELDS`: the MCP
+    client, the identity mode, what the client declared of the request, the trace it belongs
+    to and the id of its token); a refusal at the door names none of them."""
 
     request_id: str
     reason: str
@@ -565,16 +570,19 @@ class RefusalEvent:
     client_id: str = ""
     ts: str = field(default_factory=utc_now)
     tool: str = ""
+    mcp_client: str = ""
+    identity_mode: str = ""
     protocol_version: str = ""
     rpc_id: str = ""
     mcp_session: str = ""
     trace_id: str = ""
     parent_span_id: str = ""
     trace_origin: str = ""
+    token_id: str = ""
 
     def as_dict(self) -> dict:
         """The line as a plain dict, ready for JSON; ``tool`` and the fields of the request
-        only for a refused tool call."""
+        (`TOOL_REFUSAL_FIELDS`) only for a refused tool call."""
         line: dict[str, Any] = {
             "ts": self.ts,
             "event": REFUSED,
@@ -586,15 +594,8 @@ class RefusalEvent:
             "client_id": self.client_id,
         }
         if self.tool:
-            line.update(
-                tool=self.tool,
-                protocol_version=self.protocol_version,
-                rpc_id=self.rpc_id,
-                mcp_session=self.mcp_session,
-                trace_id=self.trace_id,
-                parent_span_id=self.parent_span_id,
-                trace_origin=self.trace_origin,
-            )
+            line["tool"] = self.tool
+            line.update((name, getattr(self, name)) for name in TOOL_REFUSAL_FIELDS)
         return line
 
 

@@ -304,12 +304,15 @@ def test_past_the_bound_a_call_is_refused_busy_at_once_never_queued():
         "subject": "bob",
         "client_id": "desk",
         "tool": "quick",
+        "mcp_client": "",
+        "identity_mode": "",
         "protocol_version": "",
         "rpc_id": "",
         "mcp_session": "",
         "trace_id": "",
         "parent_span_id": "",
         "trace_origin": "",
+        "token_id": "",
     }
     assert [e.tool for e in audit.events if isinstance(e, AuditEvent)] == ["stuck", "quick"]
     assert _value(metrics, "mcp_trino_request_refusals_total", reason="busy") == 1

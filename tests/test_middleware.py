@@ -3,6 +3,7 @@
 Proves the identity set by the middleware IS visible in the endpoint (the
 BaseHTTPMiddleware separate-task trap is avoided), and the strict mode (401)."""
 
+import pytest
 from mcp.server.auth.middleware.bearer_auth import authorization_context
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse
@@ -115,21 +116,51 @@ def test_non_http_scope_passes_through():
 # ---- request id: assigned or honoured, echoed, visible inside the request ----
 
 from akko_mcp_trino.audit import current_request_id  # noqa: E402
+from akko_mcp_trino.config import proxy_networks  # noqa: E402
+
+# The gateway's network, trusted for its X-Request-Id, and an address in it.
+_GATEWAYS = "10.0.0.0/8"
+_GATEWAY = ("10.0.0.5", 4242)
 
 
-def _client_with_request_id(auth_provider=None):
+def _client_with_request_id(auth_provider=None, *, peer=_GATEWAY, proxies=_GATEWAYS):
+    """A client whose requests come from ``peer``, to a server that trusts ``proxies``."""
+
     async def whoami(_request):
         return JSONResponse({"request_id": current_request_id()})
 
     app = Starlette(routes=[Route("/whoami", whoami)])
-    app.add_middleware(AuthIdentityMiddleware, auth_provider=auth_provider)
-    return TestClient(app)
+    app.add_middleware(
+        AuthIdentityMiddleware,
+        auth_provider=auth_provider,
+        trusted_proxies=proxy_networks(proxies),
+    )
+    return TestClient(app, client=peer)
 
 
 def test_request_id_is_honoured_when_the_edge_sends_one():
     r = _client_with_request_id().get("/whoami", headers={"X-Request-Id": "edge-42"})
     assert r.json()["request_id"] == "edge-42"
     assert r.headers["x-request-id"] == "edge-42"
+
+
+@pytest.mark.parametrize(
+    ("peer", "proxies"),
+    [
+        (("198.51.100.7", 4242), _GATEWAYS),  # a client, outside the trusted networks
+        (_GATEWAY, ""),  # no trusted proxy at all
+        (("testclient", 50000), _GATEWAYS),  # a peer that is no address
+    ],
+)
+def test_a_request_id_a_client_sends_itself_is_never_honoured(peer, proxies):
+    """The id goes to Trino with the call's queries and names the call in every trail: a
+    client could otherwise choose it, and pass for another call. Only a trusted proxy's is
+    read, as for traceparent; a client's is replaced by a fresh one."""
+    r = _client_with_request_id(peer=peer, proxies=proxies).get(
+        "/whoami", headers={"X-Request-Id": "forged-1"}
+    )
+    rid = r.json()["request_id"]
+    assert rid != "forged-1" and len(rid) == 32 and r.headers["x-request-id"] == rid
 
 
 def test_request_id_is_generated_and_echoed_otherwise():
@@ -140,9 +171,17 @@ def test_request_id_is_generated_and_echoed_otherwise():
 
 
 def test_request_id_is_on_the_401_too():
-    r = _client(_FakeAuth(None), require_auth=True).get(
-        "/whoami", headers={"X-Request-Id": "edge-7"}
+    async def whoami(_request):
+        return JSONResponse({})
+
+    app = Starlette(routes=[Route("/whoami", whoami)])
+    app.add_middleware(
+        AuthIdentityMiddleware,
+        auth_provider=_FakeAuth(None),
+        require_auth=True,
+        trusted_proxies=proxy_networks(_GATEWAYS),
     )
+    r = TestClient(app, client=_GATEWAY).get("/whoami", headers={"X-Request-Id": "edge-7"})
     assert r.status_code == 401 and r.headers["x-request-id"] == "edge-7"
 
 

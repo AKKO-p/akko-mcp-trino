@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/audit-schema-v2.json",
   "title": "akko-mcp-trino audit line, version 2",
-  "description": "One line of the mcp.audit logger, as akko-mcp-trino writes it since 0.10.0: a tool call, a request refused before any tool ran, the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the tracestate or the baggage of a trace context, the token or a value read. Since 0.11.0 every line names the server that wrote it (server), as akko-mcp-atlas does with the same version 2 of the format, so that a store that keeps both trails tells them apart (lines written by 0.10 lack it).",
+  "description": "One line of the mcp.audit logger, as akko-mcp-trino writes it since 0.10.0: a tool call, a request refused before any tool ran (a refused tool call names its tool and its request: mcp_client, identity_mode, protocol_version, rpc_id, mcp_session, the trace and token_id), the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the tracestate or the baggage of a trace context, the token or a value read. Since 0.11.0 every line names the server that wrote it (server), as akko-mcp-atlas does with the same version 2 of the format, so that a store that keeps both trails tells them apart (lines written by 0.10 lack it).",
   "type": "object",
   "required": [
     "ts",
@@ -397,6 +397,24 @@
           "seq": {
             "minimum": 1
           }
+        },
+        "if": {
+          "required": [
+            "tool"
+          ]
+        },
+        "then": {
+          "required": [
+            "mcp_client",
+            "identity_mode",
+            "protocol_version",
+            "rpc_id",
+            "mcp_session",
+            "trace_id",
+            "parent_span_id",
+            "trace_origin",
+            "token_id"
+          ]
         }
       }
     },
