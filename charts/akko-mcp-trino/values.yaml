@@ -250,14 +250,15 @@ limits:
   # `busy` at once, never queued. Keep it times replicaCount at or below what the Trino resource
   # group of the server's source runs and queues.
   maxConcurrentCalls: null
-  # How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER, 0: no limit
-  # of its own); past it, that caller alone is refused `busy`. Set it as soon as several callers
-  # share the server: a quarter of maxConcurrentCalls, for example.
+  # How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER, 4; 0: no
+  # limit of its own); past it, that caller alone is refused `busy` (reason `caller_busy`). Calls
+  # without a verified caller count as one caller: with the door off, or every user behind one
+  # technical account, set 0 or more. Per pod: with N replicas a caller runs N times as many.
   maxConcurrentCallsPerCaller: null
   # Rate limits of tool calls, per pod (MCP_RATE_LIMIT_*): calls a minute (0 turns one off) and
   # calls at once before the rate applies, for each verified caller (600 and 60) and for each
   # client application (off; 600). With N replicas a caller may make up to N times the rate: a
-  # limit for the whole service belongs to the gateway in front of the pods.
+  # limit for the whole service belongs to the gateway in front of the pods (README, Call limits).
   rateLimitCallerPerMinute: null
   rateLimitCallerBurst: null
   rateLimitClientPerMinute: null

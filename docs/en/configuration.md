@@ -60,15 +60,18 @@ accident. A number of seconds is a finite number: `nan` and `inf` are startup er
 
 Every tool call runs through the same gate: the rate limits first, then a slot among the calls
 at once, then the call's budget. A call the gate refuses runs nothing: the agent receives an
-MCP tool error (`isError: true`) whose text is `{"error", "kind", "hint"}`, `kind` being `busy`
-or `rate_limited` (with `retry_after_seconds`), and the audit writes a `refused` line (see
-[Operations](operations.md#a-refused-request)). The limits are kept in the memory of each
-process: read [Security](security.md#rate-limits) for what that means with several replicas.
+MCP tool error (`isError: true`) whose text is `{"error", "kind", "hint", "retry_after_seconds"}`,
+`kind` being `busy` or `rate_limited`, and the audit writes a `refused` line (see
+[Operations](operations.md#a-refused-request)). `retry_after_seconds` is a whole number of seconds:
+until the bucket holds one more call for `rate_limited`, `2` for `busy`, a short fixed pause, since
+the server cannot know when a slot frees. Every limit is kept in the memory of each process, so it applies
+per replica: read [Security](security.md#rate-limits) for what that means with several replicas,
+and for the limit of the whole service, which belongs in the gateway.
 
 | Variable | Meaning | Default |
 |---|---|---|
 | `MCP_MAX_CONCURRENT_CALLS` | tool calls one server process runs at once, from 1 to 1024, each in a thread of its own. Past them, a call is refused `busy` at once, never queued. A call answered at its deadline keeps its slot until its thread really ends | `32` |
-| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | how many of those calls one caller may run at once, up to 1024, `0` for no limit of its own. The caller is the same as for the rate limit below. Past it, only that caller is refused `busy`, and the audit says `caller_busy`. Set it as soon as several callers share the server | `0` |
+| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | how many of those calls one caller may run at once, up to 1024, `0` for no limit of its own. The caller is the same as for the rate limit below. Past it, only that caller is refused `busy`, and the audit says `caller_busy`, so that one agent that fans out its calls cannot take every slot. Calls without a verified caller count as one caller: with `MCP_AUTH_ENABLED=false`, or every user behind one technical account, set `0` or a larger value | `4` |
 | `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | calls a minute each caller may make, `0` for no limit. The caller is the verified subject; without one, in `service` mode, every call counts as `TRINO_USER`, and otherwise as one shared caller | `600` |
 | `MCP_RATE_LIMIT_CALLER_BURST` | calls a caller may make at once before the rate applies, from 1 to 1000000 | `60` |
 | `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | calls a minute each client application may make, whoever its user, `0` for no limit. The application is the verified `client_id` of the token (`MCP_JWT_CLIENT_CLAIMS`); a call without one has no such limit. Off by default: every user of one desktop host may share its `client_id` | `0` |

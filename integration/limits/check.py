@@ -57,6 +57,8 @@ def start(**settings: object) -> None:
         "MCP_HEALTH_PORT": "8001",
         "MCP_AUTH_ENABLED": "false",
         "MCP_AUTH_REQUIRED": "false",
+        # Every call here is one anonymous caller: the checks measure the pod's bound.
+        "MCP_MAX_CONCURRENT_CALLS_PER_CALLER": "0",
         "MCP_LOG_FORMAT": "json",
         "MCP_ALLOWED_HOSTS": "",
         "TRINO_HOST": TRINO,

@@ -212,6 +212,53 @@ CPU, a disruption budget, the replicas spread over nodes and zones. The
 [Several instances and sizing](../../docs/en/scaling.md) page gives the measures and what is still
 lost.
 
+## Call limits
+
+Every tool call passes a gate in its pod before it runs: the rate limits, then a slot among the
+calls at once. A call the gate refuses sends nothing to Trino. The agent receives an MCP tool
+error (`isError: true`) whose text is `{"error", "kind", "hint", "retry_after_seconds"}`; the
+audit writes one `refused` line with the `reason`, the caller, the application and the tool; the
+metric `mcp_trino_request_refusals_total{reason}` counts it.
+
+| Value | Variable | Default | Refused as (`kind`) | Audit and metric `reason` | `retry_after_seconds` |
+|---|---|---|---|---|---|
+| `limits.maxConcurrentCalls` | `MCP_MAX_CONCURRENT_CALLS` | `32` | `busy` | `busy` | `2` |
+| `limits.maxConcurrentCallsPerCaller` | `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | `4` (`0`: no limit) | `busy` | `caller_busy` | `2` |
+| `limits.rateLimitCallerPerMinute`, `limits.rateLimitCallerBurst` | `MCP_RATE_LIMIT_CALLER_PER_MINUTE`, `MCP_RATE_LIMIT_CALLER_BURST` | `600`, `60` | `rate_limited` | `rate_limited` | until the bucket holds one call |
+| `limits.rateLimitClientPerMinute`, `limits.rateLimitClientBurst` | `MCP_RATE_LIMIT_CLIENT_PER_MINUTE`, `MCP_RATE_LIMIT_CLIENT_BURST` | `0` (off), `600` | `rate_limited` | `rate_limited` | until the bucket holds one call |
+| `limits.profileMaxConcurrent` | `MCP_PROFILE_MAX_CONCURRENT` | `4` | `busy`, from `profile_table` | the call's `tool_call` line, `error` `busy` | `2` |
+
+The caller is the verified subject of the token; the application is its verified `client_id`.
+Calls without a verified caller count as one caller (`TRINO_USER` in `service` mode): with the
+door off, or with every user behind one technical account, set
+`limits.maxConcurrentCallsPerCaller` to `0` or to a larger value, or that one caller holds 4
+slots of each pod.
+
+**Every limit is per pod.** Each pod keeps its slots and its buckets in its own memory, and no
+store is shared between pods. With N replicas, a caller may run N times
+`maxConcurrentCallsPerCaller` calls at once and make N times its rate, and a restarted pod starts
+with full buckets. These limits are the last line of defence of each pod, against an agent in a
+loop or one that fans out. A quota for the whole service, per identity, belongs in the gateway in
+front of the pods, keyed on the verified subject of the token: see
+[Security](../../docs/en/security.md#a-limit-for-the-whole-service-in-the-gateway) for an
+example. Trino's resource groups stay the
+capacity limit.
+
+Sizing:
+
+- `maxConcurrentCalls` times the most replicas (`autoscaling.maxReplicas`) at or below the
+  `hardConcurrencyLimit` plus `maxQueued` of the Trino resource group of `trino.source`, so that
+  the queue is in Trino, visible and bounded;
+- `maxConcurrentCallsPerCaller` at a quarter of `maxConcurrentCalls` or less, so that four
+  agents that fan out cannot fill a pod; a single caller that needs more (a batch account)
+  raises it;
+- the rates from the busiest legitimate agent, never from the pods: an agent answering a question
+  makes a few calls a second at most;
+- watch `mcp_trino_tool_calls_in_flight` and `mcp_trino_request_refusals_total` by `reason`: a
+  steady `caller_busy` names an agent to look at in the audit, a steady `busy` asks for replicas.
+
+[`ci/production-values.yaml`](ci/production-values.yaml) sets each of these values explicitly.
+
 ## Tools exposed
 
 `server.toolsets` (`MCP_TOOLSETS`), `server.tools` (`MCP_TOOLS`) and `server.excludeTools`
@@ -292,7 +339,7 @@ PodDisruptionBudget and the anti-affinity.
 | `auth.acknowledgeNoAuth`, `auth.acknowledgeInsecureJwks` | deprecated, without effect | `false` |
 | `auth.jwksUrl`, `auth.issuer`, `auth.audience`, `auth.resourceUrl` | `MCP_JWKS_URL`, `MCP_OIDC_ISSUER`, `MCP_OIDC_AUDIENCE`, `MCP_RESOURCE_URL` | the JWKS URL, the issuer and an audience are required with the door on |
 | `auth.userClaim`, `auth.algorithms`, `auth.leewaySeconds`, `auth.allowedHosts` | `MCP_JWT_USER_CLAIM`, `MCP_JWT_ALGORITHMS`, `MCP_JWT_LEEWAY_SECONDS`, `MCP_ALLOWED_HOSTS` | the server's |
-| `limits.*` | `MCP_CALL_TIMEOUT_SECONDS`, `MCP_MAX_CATALOGS`, `MCP_DESCRIBE_SCHEMA_TABLES`, `MCP_DESCRIBE_SCHEMA_COLUMNS`, `MCP_SEARCH_MIN_LENGTH`, `MCP_SEARCH_MAX_WORDS`, `MCP_SEARCH_MAX_WORD_LENGTH`, `MCP_SEARCH_RESERVE_SECONDS`, `MCP_SEARCH_CONCURRENCY`, `MCP_SEARCH_MAX_THREADS`, `MCP_DESCRIBE_MAX_COLUMNS`, `MCP_REQUEST_HEADER_SECONDS`, `MCP_REQUEST_BODY_SECONDS`, and for `profile_table` `MCP_PROFILE_MODES` (`profileModes`, a list), `MCP_PROFILE_MAX_COLUMNS`, `MCP_PROFILE_SAMPLE_ROWS`, `MCP_PROFILE_VALUE_CHARS`, `MCP_PROFILE_TYPE_CHARS`, `MCP_PROFILE_DESCRIBE_ROWS`, `MCP_PROFILE_CLIENT_TAG`, `MCP_PROFILE_TIMEOUT_SECONDS`, `MCP_PROFILE_MAX_CONCURRENT`, and the calls at once, `MCP_MAX_CONCURRENT_CALLS` (`maxConcurrentCalls`) and `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` (`maxConcurrentCallsPerCaller`, to set as soon as several callers share the server); `null` or an empty list keeps the server's default | `null` |
+| `limits.*` | `MCP_CALL_TIMEOUT_SECONDS`, `MCP_MAX_CATALOGS`, `MCP_DESCRIBE_SCHEMA_TABLES`, `MCP_DESCRIBE_SCHEMA_COLUMNS`, `MCP_SEARCH_MIN_LENGTH`, `MCP_SEARCH_MAX_WORDS`, `MCP_SEARCH_MAX_WORD_LENGTH`, `MCP_SEARCH_RESERVE_SECONDS`, `MCP_SEARCH_CONCURRENCY`, `MCP_SEARCH_MAX_THREADS`, `MCP_DESCRIBE_MAX_COLUMNS`, `MCP_REQUEST_HEADER_SECONDS`, `MCP_REQUEST_BODY_SECONDS`, and for `profile_table` `MCP_PROFILE_MODES` (`profileModes`, a list), `MCP_PROFILE_MAX_COLUMNS`, `MCP_PROFILE_SAMPLE_ROWS`, `MCP_PROFILE_VALUE_CHARS`, `MCP_PROFILE_TYPE_CHARS`, `MCP_PROFILE_DESCRIBE_ROWS`, `MCP_PROFILE_CLIENT_TAG`, `MCP_PROFILE_TIMEOUT_SECONDS`, `MCP_PROFILE_MAX_CONCURRENT`, the calls at once and the rate limits (see [Call limits](#call-limits)); `null` or an empty list keeps the server's default | `null` |
 | `extraReadCommands` | read commands the allow-list refuses, opened one by one (`MCP_EXTRA_READ_COMMANDS`): some reads, such as SHOW STATS or EXPLAIN, can show facts beyond a row filter or a column mask; refused by default | `[]` |
 | `existingSecret.name`, `existingSecret.keys.*` | the Secret of the credentials and its keys | `""`, `token-exchange-client-secret`, `trino-password` |
 | `ca.configMap`, `ca.secret`, `ca.key`, `ca.setSslCertFile` | an internal CA bundle | `""`, `""`, `ca.crt`, `true` |

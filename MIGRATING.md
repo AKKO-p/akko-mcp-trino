@@ -2,8 +2,20 @@
 
 ## From 0.10.3 to the next release
 
-No setting changes its meaning. One rule does: where the request id comes from.
+One default changes, the limit of calls one caller runs at once, and one rule, where the
+request id comes from.
 
+- **Four calls at once per caller, by default.** `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` now
+  defaults to `4` (it was `0`, no limit): past four calls running at once on one pod, a caller is
+  refused with a tool error of `kind` `busy`, the audit and metric reason `caller_busy`. An agent
+  answering a question stays below it. Calls without a verified caller count as one caller:
+  `TRINO_USER` in `service` mode, one shared caller with `MCP_AUTH_ENABLED=false`. A deployment
+  with the door off, or with every user behind one technical account, or a batch account that
+  runs many calls side by side, reaches it: set `MCP_MAX_CONCURRENT_CALLS_PER_CALLER=0` (chart:
+  `limits.maxConcurrentCallsPerCaller: 0`) to restore the behaviour of 0.10.3, or a larger value.
+- **`retry_after_seconds` on `busy`.** A `busy` error now carries `retry_after_seconds` (`2`), as
+  `rate_limited` does. A client that read the field only for `rate_limited` is not affected; a
+  client with a closed schema of the error must accept it.
 - **`X-Request-Id` is read from a trusted proxy only**, as `traceparent` already was. A gateway
   that sets it must be listed in `MCP_TRUSTED_PROXIES` (chart: `server.trustedProxies`), or the
   server makes its own id, echoed on the response as before. Behind a gateway that is not

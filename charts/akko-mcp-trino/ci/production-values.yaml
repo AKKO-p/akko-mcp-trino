@@ -1,6 +1,7 @@
 # Production: several replicas that any client can reach (streamable HTTP without a session,
 # the default), scaled on CPU between 2 and 6, spread over nodes and zones, a disruption budget,
-# the memory measured for wide answers, and a clean stop (the grace period is computed).
+# the memory measured for wide answers, a clean stop (the grace period is computed), and the call
+# limits of each pod set explicitly (README, Call limits).
 trino:
   host: trino.example.internal
   catalog: lakehouse
@@ -14,6 +15,17 @@ auth:
   audience: mcp-trino
 existingSecret:
   name: mcp-trino-credentials
+# Per pod. 32 x 6 replicas = 192: keep it at or below hardConcurrencyLimit + maxQueued of the
+# Trino resource group of the server's source. The quota of the whole service per identity is
+# the gateway's.
+limits:
+  maxConcurrentCalls: 32
+  maxConcurrentCallsPerCaller: 4
+  rateLimitCallerPerMinute: 600
+  rateLimitCallerBurst: 60
+  rateLimitClientPerMinute: 0
+  rateLimitClientBurst: 600
+  profileMaxConcurrent: 4
 autoscaling:
   enabled: true
   minReplicas: 2

@@ -208,13 +208,98 @@ dans `mcp_trino_request_refusals_total{reason="rate_limited"}`.
 
 Les seaux vivent dans la mémoire de chaque processus, sans dépendre d'un stockage partagé :
 chaque réplica compte les appels qu'il sert. Avec N réplicas derrière un répartiteur, un appelant
-peut faire jusqu'à N fois le débit, et un pod redémarré repart avec des seaux pleins. Cela suffit
-contre un agent qui s'emballe, pas pour un quota de tout le service : posez cette limite dans la
-passerelle devant le serveur (une passerelle d'API, un contrôleur d'entrée ou un maillage de
-services avec une limite partagée ou globale), sur le même sujet. La vraie limite de capacité
+peut faire jusqu'à N fois le débit, et un pod redémarré repart avec des seaux pleins. Il en va de
+même de `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` : un appelant peut exécuter autant d'appels sur
+chaque réplica. Le serveur garde ces limites dans le processus à dessein : elles tiennent quand
+tout le reste tombe, ne coûtent aucun aller-retour réseau et arrêtent un agent qui s'emballe. Ce
+sont la dernière ligne de défense, pas un quota de tout le service. La vraie limite de capacité
 reste dans Trino : les groupes de ressources sur la `TRINO_SOURCE` du serveur
 ([Exploitation](operations.md#mise-à-léchelle-et-groupes-de-ressources)), et le plafond d'appels
 simultanés de chaque réplica (`MCP_MAX_CONCURRENT_CALLS`, refusé `busy` au-delà).
+
+### Une limite pour tout le service, dans la passerelle
+
+Posez la limite globale par identité dans la passerelle devant le serveur (limitation globale
+d'Envoy ou d'Istio, Kong, APISIX), sur le sujet **vérifié** du jeton, la revendication que le
+serveur lit comme appelant (`MCP_JWT_USER_CLAIM`, `sub` par défaut). La passerelle vérifie
+elle-même le jeton ; un en-tête ou un paramètre qu'écrit le client n'est jamais une clé. Gardez les
+limites du serveur égales ou supérieures à la part d'un pod dans celles de la passerelle : elles ne
+jouent que quand un client contourne la passerelle ou quand le service de limitation de la
+passerelle est en panne.
+
+Deux différences avec les limites du serveur : la passerelle compte des requêtes HTTP, pas des
+appels de tools (`initialize`, `tools/list` et les notifications sont aussi des requêtes, laissez
+de la marge), et un `429` HTTP de la passerelle n'est pas une erreur de tool MCP : un agent y voit
+un échec de transport, sans `retry_after_seconds`. Le plafond d'appels simultanés par appelant n'a
+pas d'équivalent dans la passerelle de cet exemple ; il reste par pod.
+
+Un exemple pour Envoy, écrit pour Envoy 1.40, avec le service
+[envoyproxy/ratelimit](https://github.com/envoyproxy/ratelimit) comme stockage partagé. Le filtre
+`jwt_authn` vérifie le jeton et copie sa revendication `sub` dans un en-tête ; Envoy retire
+d'abord un en-tête de ce nom envoyé par le client. La route envoie cet en-tête comme descripteur
+`subject`, et le service de limitation donne à chaque sujet distinct son propre seau.
+
+```yaml
+# Envoy 1.40 : les filtres HTTP de l'écouteur devant le serveur.
+http_filters:
+- name: envoy.filters.http.jwt_authn
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+    providers:
+      idp:
+        issuer: https://idp.example.com/realms/data            # MCP_OIDC_ISSUER
+        audiences: [akko-mcp-trino]                              # MCP_OIDC_AUDIENCE
+        forward: true                    # le serveur vérifie le jeton à nouveau
+        remote_jwks:
+          http_uri:
+            uri: https://idp.example.com/realms/data/protocol/openid-connect/certs
+            cluster: idp
+            timeout: 2s
+          cache_duration: 300s
+        claim_to_headers:
+        - header_name: x-mcp-subject
+          claim_name: sub                # la revendication de MCP_JWT_USER_CLAIM
+    rules:
+    - match: {prefix: /mcp}
+      requires: {provider_name: idp}
+- name: envoy.filters.http.ratelimit
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.ratelimit.v3.RateLimit
+    domain: mcp-trino
+    timeout: 0.1s
+    failure_mode_deny: false             # service de limitation en panne : les limites des pods tiennent
+    rate_limit_service:
+      transport_api_version: V3
+      grpc_service:
+        envoy_grpc: {cluster_name: ratelimit}
+- name: envoy.filters.http.router
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+# La route vers le serveur.
+routes:
+- match: {prefix: /mcp}
+  route:
+    cluster: mcp-trino
+    rate_limits:
+    - actions:
+      - request_headers: {header_name: x-mcp-subject, descriptor_key: subject}
+```
+
+```yaml
+# envoyproxy/ratelimit : une clé de descripteur sans valeur donne à chaque sujet sa limite.
+domain: mcp-trino
+descriptors:
+- key: subject
+  rate_limit:
+    unit: minute
+    requests_per_unit: 900   # pour le service entier : appels de tools et requêtes de MCP
+```
+
+La limitation globale d'Istio utilise le même filtre et le même service par un `EnvoyFilter`.
+Kong et APISIX tiennent un compteur partagé dans Redis ; avec l'un comme l'autre, vérifiez que la
+clé est une revendication du jeton vérifié, jamais un en-tête ou un paramètre que le client peut
+écrire.
 
 ## Les requêtes qui ne finissent pas
 

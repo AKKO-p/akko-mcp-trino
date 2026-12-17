@@ -192,12 +192,95 @@ line with the reason `rate_limited`, the caller, the application and the tool, a
 
 The buckets live in the memory of each process, with no dependency on a shared store: each
 replica counts the calls it serves. With N replicas behind a load balancer, a caller may make up
-to N times the rate, and a restarted pod starts with full buckets. That is enough against a
-runaway agent, not for a quota of the whole service: put that limit in the gateway in front of the
-server (an API gateway, an ingress controller or a service mesh with a shared or global rate
-limit), keyed on the same subject. The real capacity limit stays in Trino: resource groups on the
-server's `TRINO_SOURCE` ([Operations](operations.md#scaling-and-resource-groups)), and the bound on
-calls at once of each replica (`MCP_MAX_CONCURRENT_CALLS`, refused `busy` past it).
+to N times the rate, and a restarted pod starts with full buckets. The same holds for
+`MCP_MAX_CONCURRENT_CALLS_PER_CALLER`: a caller may run that many calls on each replica. The
+server keeps these limits in the process on purpose: they hold when everything else fails, cost
+no network hop, and stop a runaway agent. They are the last line of defence, not a quota of the
+whole service. The real capacity limit stays in Trino: resource groups on the server's
+`TRINO_SOURCE` ([Operations](operations.md#scaling-and-resource-groups)), and the bound on calls
+at once of each replica (`MCP_MAX_CONCURRENT_CALLS`, refused `busy` past it).
+
+### A limit for the whole service, in the gateway
+
+Put the global limit per identity in the gateway in front of the server (Envoy or Istio global
+rate limiting, Kong, APISIX), keyed on the **verified** subject of the token, the claim the server
+reads as the caller (`MCP_JWT_USER_CLAIM`, `sub` by default). The gateway verifies the token
+itself; a header or a parameter the client writes is never a key. Keep the server's limits at or
+above the gateway's share of one pod, so that they bind only when a client bypasses the gateway or
+the gateway's rate limit service is down.
+
+Two differences with the server's own limits: the gateway counts HTTP requests, not tool calls
+(`initialize`, `tools/list` and notifications are requests too, so give it some headroom), and an
+HTTP `429` from the gateway is not an MCP tool error: an agent sees a transport failure, without
+`retry_after_seconds`. The bound per caller on calls at once has no equivalent in the gateway of
+this example; it stays per pod.
+
+An example for Envoy, written for Envoy 1.40, with the
+[envoyproxy/ratelimit](https://github.com/envoyproxy/ratelimit) service as the shared store. The
+`jwt_authn` filter verifies the token and copies its `sub` claim into a header; Envoy first
+removes a header of that name sent by the client. The route sends that header as the descriptor
+`subject`, and the rate limit service gives each distinct subject its own bucket.
+
+```yaml
+# Envoy 1.40: the HTTP filters of the listener in front of the server.
+http_filters:
+- name: envoy.filters.http.jwt_authn
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+    providers:
+      idp:
+        issuer: https://idp.example.com/realms/data            # MCP_OIDC_ISSUER
+        audiences: [akko-mcp-trino]                              # MCP_OIDC_AUDIENCE
+        forward: true                    # the server verifies the token again
+        remote_jwks:
+          http_uri:
+            uri: https://idp.example.com/realms/data/protocol/openid-connect/certs
+            cluster: idp
+            timeout: 2s
+          cache_duration: 300s
+        claim_to_headers:
+        - header_name: x-mcp-subject
+          claim_name: sub                # the claim of MCP_JWT_USER_CLAIM
+    rules:
+    - match: {prefix: /mcp}
+      requires: {provider_name: idp}
+- name: envoy.filters.http.ratelimit
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.ratelimit.v3.RateLimit
+    domain: mcp-trino
+    timeout: 0.1s
+    failure_mode_deny: false             # the rate limit service down: the pods' limits hold
+    rate_limit_service:
+      transport_api_version: V3
+      grpc_service:
+        envoy_grpc: {cluster_name: ratelimit}
+- name: envoy.filters.http.router
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+
+# The route to the server.
+routes:
+- match: {prefix: /mcp}
+  route:
+    cluster: mcp-trino
+    rate_limits:
+    - actions:
+      - request_headers: {header_name: x-mcp-subject, descriptor_key: subject}
+```
+
+```yaml
+# envoyproxy/ratelimit: a descriptor key without a value gives each subject its own limit.
+domain: mcp-trino
+descriptors:
+- key: subject
+  rate_limit:
+    unit: minute
+    requests_per_unit: 900   # for the whole service: tool calls plus MCP's own requests
+```
+
+Istio's global rate limiting uses the same filter and service through an `EnvoyFilter`. Kong and
+APISIX keep a shared counter in Redis; with either, check that the key is a claim of the verified
+token, never a header or a parameter the client can write.
 
 ## Requests that never end
 

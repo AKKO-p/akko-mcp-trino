@@ -14,9 +14,15 @@ All notable changes to this project are documented here. The format follows
 - `server_start`: `limits.max_concurrent_calls_per_caller`, and `trino.user`, the server's own Trino account (`TRINO_USER`) in `service` and `impersonation` modes, empty in `jwt` mode.
 
 ### Changed
+- `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` defaults to `4` (was `0`, no limit): one caller, an agent that fans out its calls, can no longer take every slot of a pod. Calls without a verified caller count as one caller: with the door off, or every user behind one technical account, set `0` or a larger value (see MIGRATING.md).
+- Every `busy` error carries `retry_after_seconds` (`2`), as `rate_limited` does: the gate's `busy` and `caller_busy`, `profile_table` past `MCP_PROFILE_MAX_CONCURRENT`, and a statement of the same caller still being checked. The hints say the same.
+- Helm chart: the README has a Call limits section (each value, its variable, its default, its refusal, its audit and metric reason, and how to size it), and `ci/production-values.yaml` sets every limit explicitly.
 - `X-Request-Id` is read only from a trusted proxy (`MCP_TRUSTED_PROXIES`), as `traceparent` is: a client's own header is replaced by an id the server makes. The id goes to Trino as the trace token, in the client info and in the client tags, and keys the audit trail: a client could choose it, and pass for another call. A gateway outside `MCP_TRUSTED_PROXIES` no longer sets the request id (see MIGRATING).
 - `X-Trino-Client-Info` past 1 KiB drops what the client declared first (`mcp_client`, `trace_id`, `client_id`, `tool`, `v`), never `request_id` nor `subject`: in `service` mode the subject is the only trace of the caller in Trino's history, and it was the first field dropped.
 - OpenTelemetry: the span of a `tools/call` keeps the tool name the client sent printable and at most 64 characters, in its name and in `gen_ai.tool.name`, and `jsonrpc.request.id` as the audit keeps it.
+
+### Documentation
+- Every limit is per pod: with N replicas, a caller gets N times each limit. The quota of the whole service, per verified identity, belongs in the gateway in front of the pods; [Security](docs/en/security.md#a-limit-for-the-whole-service-in-the-gateway) gives an example with the global rate limit of Envoy, keyed on the verified subject of the token.
 
 ## [0.10.3] - 2026-12-16
 

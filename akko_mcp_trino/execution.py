@@ -13,10 +13,11 @@ Every tool call, a plugin's included, goes through one `CallGate`, in this order
 * **A slot**: at most ``MCP_MAX_CONCURRENT_CALLS`` calls run at once in the process. Past them a
   call is refused ``busy`` at once, never queued. A synchronous tool runs in a thread of the
   gate's own pool, sized to that bound, so that a slot always finds its thread, and the threads
-  the SDK and the verification of tokens share are never taken by tools. With
-  ``MCP_MAX_CONCURRENT_CALLS_PER_CALLER`` above 0, one caller (the same as for the rate limits)
-  holds at most that many of them, and the others stay free for everyone else: past it the agent
-  reads ``busy`` too, and the audit says ``caller_busy``.
+  the SDK and the verification of tokens share are never taken by tools. One caller (the same as
+  for the rate limits) holds at most ``MCP_MAX_CONCURRENT_CALLS_PER_CALLER`` of them (4 by
+  default, 0 for no such limit), and the others stay free for everyone else: past it the agent
+  reads ``busy`` too, and the audit says ``caller_busy``. Like the buckets, the slots are counted
+  in each process: with N replicas a caller may run up to N times as many calls at once.
 * **The call's budget** (``MCP_CALL_TIMEOUT_SECONDS``) counts from the call's arrival. Past its
   deadline, and a grace (``GRACE_SECONDS``) for the tool to answer its own error, the call
   answers its ``time_budget`` error, whatever its thread still waits on, and the Trino queries
@@ -30,7 +31,8 @@ Every tool call, a plugin's included, goes through one `CallGate`, in this order
 those of every call in flight, for a server that stops.
 
 A refusal answers an MCP tool error (``isError: true``) whose text is the JSON every error of
-the tools has, ``{"error", "kind", "hint"}``, plus ``retry_after_seconds`` for a rate limit. The
+the tools has, ``{"error", "kind", "hint", "retry_after_seconds"}``: the seconds until a rate limit
+lets one more call pass, `BUSY_RETRY_SECONDS` for a call refused ``busy``. The
 tool layer writes its audit line (``event: refused``); the gate counts it in
 ``mcp_trino_request_refusals_total`` by its reason, ``busy``, ``caller_busy`` or
 ``rate_limited``.
@@ -52,7 +54,7 @@ from mcp.types import CallToolResult, TextContent
 
 from .audit import ToolCall
 from .config import DEFAULT_MAX_CONCURRENT_CALLS, Config
-from .errors import AUDIT_UNAVAILABLE, BUSY, RATE_LIMITED
+from .errors import AUDIT_UNAVAILABLE, BUSY, BUSY_RETRY_SECONDS, RATE_LIMITED, RETRY_AFTER
 from .log_writer import AuditGuard
 from .trino_client import Cancellation
 
@@ -69,7 +71,8 @@ PRUNE_SECONDS = 60.0
 class Refusal:
     """A call refused before its tool ran: ``reason`` (``busy``, ``caller_busy``,
     ``rate_limited``, ``audit_unavailable``), what the agent reads, the seconds until a call
-    would pass, for a rate limit, and the ``kind`` of the error when it is not the reason."""
+    may pass (a rate limit) or should be tried again (busy), and the ``kind`` of the error when
+    it is not the reason."""
 
     reason: str
     message: str
@@ -86,7 +89,7 @@ class Refusal:
             "hint": self.hint,
         }
         if self.retry_after > 0:
-            body["retry_after_seconds"] = math.ceil(self.retry_after)
+            body[RETRY_AFTER] = math.ceil(self.retry_after)
         text = json.dumps(body, separators=(",", ":"))
         return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
@@ -267,7 +270,8 @@ class CallGate:
                 return Refusal(
                     BUSY,
                     f"{self._max} tool calls already run on this server",
-                    "Call again in a few seconds.",
+                    f"Call again in {BUSY_RETRY_SECONDS} s or more.",
+                    BUSY_RETRY_SECONDS,
                 )
             mine = self._running_by.get(caller, 0)
             if 0 < self._max_per_caller <= mine:
@@ -275,7 +279,9 @@ class CallGate:
                     CALLER_BUSY,
                     f"{mine} of your tool calls already run on this server, the most one "
                     "caller may run at once",
-                    "Wait for one of them to end, then call again.",
+                    "Wait for one of them to end, then call again "
+                    f"(in {BUSY_RETRY_SECONDS} s or more).",
+                    BUSY_RETRY_SECONDS,
                     kind=BUSY,
                 )
             if self._callers.enabled:
