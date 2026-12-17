@@ -1,5 +1,19 @@
 # Migrating
 
+## From 0.10.3 to the next release
+
+- **Four calls at once per caller, by default.** `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` now
+  defaults to `4` (it was `0`, no limit): past four calls running at once on one pod, a caller is
+  refused with a tool error of `kind` `busy`, the audit and metric reason `caller_busy`. An agent
+  answering a question stays below it. Calls without a verified caller count as one caller:
+  `TRINO_USER` in `service` mode, one shared caller with `MCP_AUTH_ENABLED=false`. A deployment
+  with the door off, or with every user behind one technical account, or a batch account that
+  runs many calls side by side, reaches it: set `MCP_MAX_CONCURRENT_CALLS_PER_CALLER=0` (chart:
+  `limits.maxConcurrentCallsPerCaller: 0`) to restore the behaviour of 0.10.3, or a larger value.
+- **`retry_after_seconds` on `busy`.** A `busy` error now carries `retry_after_seconds` (`2`), as
+  `rate_limited` does. A client that read the field only for `rate_limited` is not affected; a
+  client with a closed schema of the error must accept it.
+
 ## From 0.10.2 to 0.10.3
 
 Nothing changes: the same server, in images that carry the security updates of their base

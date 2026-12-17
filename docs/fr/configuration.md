@@ -62,16 +62,18 @@ fini : `nan` et `inf` sont des erreurs de démarrage.
 Chaque appel de tool passe par la même porte : les limites de débit d'abord, puis une place
 parmi les appels simultanés, puis le budget de l'appel. Un appel que la porte refuse
 n'exécute rien : l'agent reçoit une erreur de tool MCP (`isError: true`) dont le texte est
-`{"error", "kind", "hint"}`, `kind` valant `busy` ou `rate_limited` (avec
-`retry_after_seconds`), et l'audit écrit une ligne `refused` (voir
-[Exploitation](operations.md#une-requête-refusée)). Les limites sont tenues dans la mémoire de
-chaque processus : lire [Sécurité](security.md#limites-de-débit) pour ce que cela implique à
-plusieurs réplicas.
+`{"error", "kind", "hint", "retry_after_seconds"}`, `kind` valant `busy` ou `rate_limited`, et
+l'audit écrit une ligne `refused` (voir [Exploitation](operations.md#une-requête-refusée)).
+`retry_after_seconds` est un nombre entier de secondes : jusqu'à ce que le seau tienne un appel de
+plus pour `rate_limited`, `2` pour `busy`, une courte pause fixe, puisque le serveur ne peut
+pas savoir quand une place se libère. Chaque limite est tenue dans la mémoire de chaque processus, et
+s'applique donc par réplica : lire [Sécurité](security.md#limites-de-débit) pour ce que cela
+implique à plusieurs réplicas, et pour la limite de tout le service, qui revient à la passerelle.
 
 | Variable | Rôle | Défaut |
 |---|---|---|
 | `MCP_MAX_CONCURRENT_CALLS` | appels de tools qu'un processus du serveur exécute à la fois, de 1 à 1024, chacun dans un fil à lui. Au-delà, un appel est refusé `busy` aussitôt, jamais mis en file. Un appel qui a répondu à son échéance garde sa place jusqu'à ce que son fil se termine vraiment | `32` |
-| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | combien de ces appels un même appelant peut exécuter à la fois, jusqu'à 1024, `0` pour aucune limite propre. L'appelant est le même que pour le débit ci-dessous. Au-delà, seul cet appelant est refusé `busy`, et l'audit dit `caller_busy`. À poser dès que plusieurs appelants partagent le serveur | `0` |
+| `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` | combien de ces appels un même appelant peut exécuter à la fois, jusqu'à 1024, `0` pour aucune limite propre. L'appelant est le même que pour le débit ci-dessous. Au-delà, seul cet appelant est refusé `busy`, et l'audit dit `caller_busy` : un agent qui lance ses appels en éventail ne prend pas toutes les places. Les appels sans appelant vérifié comptent pour un seul appelant : avec `MCP_AUTH_ENABLED=false`, ou tous les utilisateurs derrière un même compte technique, posez `0` ou une valeur plus grande | `4` |
 | `MCP_RATE_LIMIT_CALLER_PER_MINUTE` | appels par minute permis à chaque appelant, `0` pour aucune limite. L'appelant est le sujet vérifié ; sans lui, en mode `service`, chaque appel compte pour `TRINO_USER`, et sinon pour un même appelant partagé | `600` |
 | `MCP_RATE_LIMIT_CALLER_BURST` | appels qu'un appelant peut faire d'un coup avant que le débit s'applique, de 1 à 1000000 | `60` |
 | `MCP_RATE_LIMIT_CLIENT_PER_MINUTE` | appels par minute permis à chaque application cliente, quel que soit son utilisateur, `0` pour aucune limite. L'application est le `client_id` vérifié du jeton (`MCP_JWT_CLIENT_CLAIMS`) ; un appel sans lui n'a pas cette limite. Désactivée par défaut : tous les utilisateurs d'un même hôte de bureau peuvent partager son `client_id` | `0` |

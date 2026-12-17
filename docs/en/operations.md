@@ -50,13 +50,15 @@ the server works. Size it from Trino, not from the pod:
 - take at least `peak calls at once / MCP_MAX_CONCURRENT_CALLS` replicas, and watch
   `mcp_trino_tool_calls_in_flight` and `mcp_trino_request_refusals_total{reason="busy"}`.
 
-By default, one caller may take every slot of a replica: an agent that runs long statements side by
-side then has everyone else refused `busy`. As soon as several callers share the server, set
-`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` (`limits.maxConcurrentCallsPerCaller` in the chart), to a
-quarter of `MCP_MAX_CONCURRENT_CALLS` for example. Past it, only that caller is refused, with
-`"kind": "busy"`; the audit and the metric give the reason `caller_busy`. Each replica counts the
-calls it runs. If every user reaches the server under one technical account, that account is one
-caller: leave the setting at `0`.
+One caller runs at most `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` calls at once on a replica (4 by
+default, `limits.maxConcurrentCallsPerCaller` in the chart), so that an agent that runs long
+statements side by side cannot have everyone else refused `busy`. Keep it at a quarter of
+`MCP_MAX_CONCURRENT_CALLS` or less. Past it, only that caller is refused, with `"kind": "busy"`
+and `retry_after_seconds`; the audit and the metric give the reason `caller_busy`. Each replica
+counts the calls it runs: with N replicas, a caller may run N times as many. Calls without a
+verified caller count as one caller (`TRINO_USER` in `service` mode): if every user reaches the
+server under one technical account, or the door is off, that account is one caller, and the
+setting must be `0` or sized for all of them.
 
 A call keeps its slot until its thread ends, even when it has already answered its
 `time_budget` error: on a Trino that never answers, the slots fill up and new calls are refused

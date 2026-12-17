@@ -15,6 +15,7 @@ from akko_mcp_trino import tools as tools_module
 from akko_mcp_trino import trino_client
 from akko_mcp_trino.audit import InMemoryAudit
 from akko_mcp_trino.audit import time as audit_time
+from akko_mcp_trino.errors import BUSY_RETRY_SECONDS
 from akko_mcp_trino.server import build_server
 from akko_mcp_trino.tools import register_query_tools
 from tests.tool_doubles import FakeMCP, YearToMonth, core_config, in_request
@@ -664,6 +665,7 @@ def test_past_the_calls_at_once_a_profile_is_busy_at_once_and_sends_no_query():
         assert started.wait(5)
         out = _call(tool, "tpch", "tiny", "orders")
         assert out["kind"] == "busy" and "again" in out["hint"]
+        assert out["retry_after_seconds"] == BUSY_RETRY_SECONDS
         assert len(trino.calls) == 2, "the busy call sent no query"
     finally:
         release.set()

@@ -51,14 +51,16 @@ d'après Trino, pas d'après le pod :
 - prenez au moins `appels simultanés en pointe / MCP_MAX_CONCURRENT_CALLS` réplicas, et
   surveillez `mcp_trino_tool_calls_in_flight` et `mcp_trino_request_refusals_total{reason="busy"}`.
 
-Par défaut, un seul appelant peut prendre toutes les places d'un réplica : un agent qui lance de
-longues requêtes côte à côte fait alors refuser `busy` tous les autres. Dès que plusieurs appelants
-partagent le serveur, posez `MCP_MAX_CONCURRENT_CALLS_PER_CALLER`
-(`limits.maxConcurrentCallsPerCaller` dans la chart), au quart de `MCP_MAX_CONCURRENT_CALLS` par
-exemple. Au-delà, seul cet appelant est refusé, avec `"kind": "busy"` ; l'audit et la métrique
-donnent la raison `caller_busy`. Chaque réplica compte les appels qu'il exécute. Si tous les
-utilisateurs joignent le serveur sous un même compte technique, ce compte est un seul appelant :
-laissez le réglage à `0`.
+Un même appelant exécute au plus `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` appels à la fois sur un
+réplica (4 par défaut, `limits.maxConcurrentCallsPerCaller` dans la chart) : un agent qui lance de
+longues requêtes côte à côte ne fait pas refuser `busy` tous les autres. Gardez-le au quart de
+`MCP_MAX_CONCURRENT_CALLS` ou moins. Au-delà, seul cet appelant est refusé, avec
+`"kind": "busy"` et `retry_after_seconds` ; l'audit et la métrique donnent la raison
+`caller_busy`. Chaque réplica compte les appels qu'il exécute : avec N réplicas, un appelant peut
+en exécuter N fois plus. Les appels sans appelant vérifié comptent pour un seul appelant
+(`TRINO_USER` en mode `service`) : si tous les utilisateurs joignent le serveur sous un même
+compte technique, ou si la porte est désactivée, ce compte est un seul appelant, et le réglage doit
+valoir `0` ou être dimensionné pour tous.
 
 Un appel garde sa place jusqu'à la fin de son fil, même quand il a déjà répondu son erreur
 `time_budget` : sur un Trino qui ne répond jamais, les places se remplissent et les nouveaux

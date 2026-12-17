@@ -18,6 +18,7 @@ from akko_mcp_trino.audit import AuditEvent, InMemoryAudit, RefusalEvent, curren
 from akko_mcp_trino.auth import Principal
 from akko_mcp_trino.config import (
     DEFAULT_MAX_CONCURRENT_CALLS,
+    DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER,
     DEFAULT_RATE_LIMIT_CALLER_BURST,
     DEFAULT_RATE_LIMIT_CALLER_PER_MINUTE,
     DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE,
@@ -25,6 +26,7 @@ from akko_mcp_trino.config import (
     DEFAULT_READY_TIMEOUT_SECONDS,
     Config,
 )
+from akko_mcp_trino.errors import BUSY_RETRY_SECONDS
 from akko_mcp_trino.execution import (
     PRUNE_SECONDS,
     CallGate,
@@ -289,7 +291,8 @@ def test_past_the_bound_a_call_is_refused_busy_at_once_never_queued():
     assert _payload(refused) == {
         "error": "1 tool calls already run on this server",
         "kind": "busy",
-        "hint": "Call again in a few seconds.",
+        "hint": "Call again in 2 s or more.",
+        "retry_after_seconds": BUSY_RETRY_SECONDS,
     }
     assert first == '{"rows": 1}' and after == '{"rows": 2}'
     assert threads[0].startswith("mcp-tool"), "tools run in the gate's threads, not the SDK's"
@@ -359,7 +362,8 @@ def test_one_caller_past_its_share_is_refused_and_the_others_are_served():
         "error": "2 of your tool calls already run on this server, the most one caller may run "
         "at once",
         "kind": "busy",
-        "hint": "Wait for one of them to end, then call again.",
+        "hint": "Wait for one of them to end, then call again (in 2 s or more).",
+        "retry_after_seconds": BUSY_RETRY_SECONDS,
     }
     assert (other, nameless, held, after) == ("{}", "{}", ["{}", "{}"], "{}")
     (refusal,) = (e for e in audit.events if isinstance(e, RefusalEvent))
@@ -775,7 +779,7 @@ def test_the_execution_settings_and_their_defaults(monkeypatch):
         DEFAULT_RATE_LIMIT_CALLER_BURST,
     )
     assert cfg.rate_limit_client_per_minute == DEFAULT_RATE_LIMIT_CLIENT_PER_MINUTE == 0
-    assert cfg.max_concurrent_calls_per_caller == 0
+    assert cfg.max_concurrent_calls_per_caller == DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER == 4
     monkeypatch.setenv("MCP_MAX_CONCURRENT_CALLS", "8")
     monkeypatch.setenv("MCP_MAX_CONCURRENT_CALLS_PER_CALLER", "2")
     monkeypatch.setenv("MCP_READY_TIMEOUT_SECONDS", "1.5")

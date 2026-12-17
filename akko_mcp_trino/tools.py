@@ -97,8 +97,10 @@ from .context.types import TableRef
 from .context.visibility import Visibility
 from .errors import (
     BUSY,
+    BUSY_RETRY_SECONDS,
     INVALID_ARGUMENT,
     READ_ONLY,
+    RETRY_AFTER,
     TIME_BUDGET,
     explain_error,
     metadata_view_error,
@@ -646,9 +648,12 @@ def error_reply(
 
 def refusal_reply(code: str, message: str, kind: str = INVALID_ARGUMENT) -> str:
     """A refusal of the tool itself: ``message`` and ``kind`` for the agent, ``code`` for
-    the audit."""
+    the audit; a ``busy`` refusal says when to call again (``retry_after_seconds``)."""
     note(error=code)
-    return dumps({"error": message, "kind": kind})
+    out: dict[str, Any] = {"error": message, "kind": kind}
+    if kind == BUSY:
+        out[RETRY_AFTER] = BUSY_RETRY_SECONDS
+    return dumps(out)
 
 
 def was_cut(res: dict) -> bool:
@@ -911,8 +916,8 @@ def _profile_doc(modes: Sequence[str], clean_cells: bool = False) -> str:
         'On failure returns {"error": "...", "kind": "..."}; "time_budget" means the query '
         "ran past its budget and was cancelled: profile fewer columns"
         + (', or use "sample".' if "sample" in modes else "."),
-        '"busy" means as many profiles as the server allows already run: call again in a few '
-        "seconds.",
+        '"busy" means as many profiles as the server allows already run: call again after '
+        '"retry_after_seconds".',
     ]
     return "\n        ".join(sentences).replace("\n        \n", "\n\n") + "\n        "
 
@@ -1828,7 +1833,8 @@ def register_query_tools(
                 {
                     "error": f"{profile_max_concurrent} profiles already run on this server",
                     "kind": BUSY,
-                    "hint": "Call again in a few seconds.",
+                    "hint": f"Call again in {BUSY_RETRY_SECONDS} s or more.",
+                    RETRY_AFTER: BUSY_RETRY_SECONDS,
                 }
             )
         try:
