@@ -42,7 +42,7 @@ transforms:
       line = .
       mapped = ["ts", "level", "logger", "event", "request_id", "subject", "client_ip",
                 "mcp_client", "ok", "error", "duration_ms", "reason", "status", "trace_id",
-                "seq", "instance", "version"]
+                "seq", "instance", "version", "server"]
       # A new event, whose fields the type checker does not fix in advance.
       . = object!(parse_json!("{}"))
       ."@timestamp" = line.ts
@@ -53,7 +53,8 @@ transforms:
       .event.action = line.event
       .event.sequence = line.seq
       .event.dataset = "akko_mcp_trino.audit"
-      .service.name = "akko-mcp-trino"
+      # The server that wrote the line (since 0.11.0); the lines of 0.10 do not say it.
+      .service.name = string(line.server) ?? "akko-mcp-trino"
       .service.node.name = line.instance
       if line.event == "tool_call" {
         .event.category = ["api"]
@@ -86,7 +87,8 @@ transforms:
       line = .
       mapped = ["ts", "level", "logger", "event", "request_id", "tool", "subject", "client_id",
                 "mcp_client", "client_ip", "ok", "error", "duration_ms", "reason", "status",
-                "protocol_version", "mcp_session", "trace_id", "tables", "seq", "version"]
+                "protocol_version", "mcp_session", "trace_id", "tables", "seq", "version",
+                "server"]
       api = line.event == "tool_call" || line.event == "refused"
       activity = 4
       name = "Stop"
@@ -114,7 +116,7 @@ transforms:
       .severity_id = 1
       .severity = "Informational"
       .metadata.version = "1.10.0"
-      .metadata.product.name = "akko-mcp-trino"
+      .metadata.product.name = string(line.server) ?? "akko-mcp-trino"
       .metadata.log_name = line.logger
       .metadata.log_level = line.level
       .metadata.original_time = line.ts
@@ -123,7 +125,7 @@ transforms:
       if is_string(line.reason) && line.reason != "" { .status_detail = line.reason }
       if api {
         .api.operation = if is_string(line.tool) { line.tool } else { line.event }
-        .api.service.name = "akko-mcp-trino"
+        .api.service.name = .metadata.product.name
         .api.request.uid = line.request_id
         if is_string(line.protocol_version) { .api.version = line.protocol_version }
         ok = line.event == "tool_call" && line.ok == true
@@ -178,7 +180,7 @@ tests:
       - insert_at: audit_lines
         type: log
         log_fields:
-          message: '{"ts":"2026-12-10T14:32:47.501Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"7f3a2c19e0b84d6a9c1e5b2f8d4a6c03","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":true,"error":"","duration_ms":2140,"query_ids":["20261210_143245_00003_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","parent_span_id":"00f067aa0ba902b7","trace_origin":"client","token_id":"jti-0001","sql_sha256":"86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff","tables":["tpch.tiny.nation"],"rows":25,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"d1006c0b22ec","seq":1,"transport":"streamable-http"}'
+          message: '{"ts":"2026-12-10T14:32:47.501Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"7f3a2c19e0b84d6a9c1e5b2f8d4a6c03","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":true,"error":"","duration_ms":2140,"query_ids":["20261210_143245_00003_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"4bf92f3577b34da6a3ce929d0e0e4736","parent_span_id":"00f067aa0ba902b7","trace_origin":"client","token_id":"jti-0001","sql_sha256":"86ae2b276adf5d629f69f1ba4646b643b20954165db81588c7db434f47bb6cff","tables":["tpch.tiny.nation"],"rows":25,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"d1006c0b22ec","seq":1,"transport":"streamable-http","server":"akko-mcp-trino"}'
     outputs:
       - extract_from: ecs
         conditions:
@@ -214,7 +216,7 @@ tests:
       - insert_at: audit_lines
         type: log
         log_fields:
-          message: '{"ts":"2026-12-10T14:33:17.727Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"0af7651916cd43dd8448eb211c80319c","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":false,"error":"USER_ERROR:PERMISSION_DENIED","duration_ms":41,"query_ids":["20261210_143317_00092_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"","parent_span_id":"","trace_origin":"","token_id":"jti-0001","sql_sha256":"2a88c743c269b1aacc0c90a51df1db48e0ae4beda7855fa014682b6fb2bfcc9a","tables":["tpch.sf1.region"],"rows":null,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"0882bfde3326","seq":2,"transport":"streamable-http"}'
+          message: '{"ts":"2026-12-10T14:33:17.727Z","level":"INFO","logger":"mcp.audit","event":"tool_call","request_id":"0af7651916cd43dd8448eb211c80319c","tool":"execute_query","subject":"alice","client_id":"reporting-agent","mcp_client":"","client_ip":"10.0.4.17","identity_mode":"jwt","trino_user":"alice","ok":false,"error":"USER_ERROR:PERMISSION_DENIED","duration_ms":41,"query_ids":["20261210_143317_00092_ksuah"],"protocol_version":"2025-11-25","rpc_id":"2","mcp_session":"","trace_id":"","parent_span_id":"","trace_origin":"","token_id":"jti-0001","sql_sha256":"2a88c743c269b1aacc0c90a51df1db48e0ae4beda7855fa014682b6fb2bfcc9a","tables":["tpch.sf1.region"],"rows":null,"truncated":false,"metadata_served":[],"audit_version":2,"instance":"0882bfde3326","seq":2,"transport":"streamable-http","server":"akko-mcp-trino"}'
     outputs:
       - extract_from: ocsf
         conditions:
@@ -228,7 +230,7 @@ tests:
       - insert_at: audit_lines
         type: log
         log_fields:
-          message: '{"ts":"2026-12-10T14:32:52.464Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b7ad6b7169203331b7ad6b7169203331","reason":"missing_token","status":401,"client_ip":"10.0.4.17","subject":"","client_id":"","audit_version":2,"instance":"d1006c0b22ec","seq":5,"transport":"streamable-http"}'
+          message: '{"ts":"2026-12-10T14:32:52.464Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b7ad6b7169203331b7ad6b7169203331","reason":"missing_token","status":401,"client_ip":"10.0.4.17","subject":"","client_id":"","audit_version":2,"instance":"d1006c0b22ec","seq":5,"transport":"streamable-http","server":"akko-mcp-trino"}'
     outputs:
       - extract_from: ecs
         conditions:
@@ -252,7 +254,7 @@ tests:
       - insert_at: audit_lines
         type: log
         log_fields:
-          message: '{"ts":"2026-12-10T14:32:40.116Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"6b894563df6fb62263e1d61cc64519bcdb4ec250","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"93483b12d5210cbb30c1a4d10ba0c6d7a72b054d9a87b1cc29d86a45be7244c6","audit_version":2,"instance":"d1006c0b22ec","seq":0,"transport":"streamable-http"}'
+          message: '{"ts":"2026-12-10T14:32:40.116Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"6b894563df6fb62263e1d61cc64519bcdb4ec250","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"93483b12d5210cbb30c1a4d10ba0c6d7a72b054d9a87b1cc29d86a45be7244c6","audit_version":2,"instance":"d1006c0b22ec","seq":0,"transport":"streamable-http","server":"akko-mcp-trino"}'
       - insert_at: audit_lines
         type: log
         log_fields:
@@ -265,6 +267,8 @@ tests:
               assert_eq!(.event.category, ["process"])
               assert_eq!(.event.type, ["start"])
               assert_eq!(.service.version, "0.10.0")
+              assert_eq!(.service.name, "akko-mcp-trino")
+              assert!(!exists(.akko_mcp_trino.server))
               assert_eq!(.akko_mcp_trino.config_sha256, "93483b12d5210cbb30c1a4d10ba0c6d7a72b054d9a87b1cc29d86a45be7244c6")
       - extract_from: ocsf
         conditions:
@@ -272,3 +276,5 @@ tests:
             source: |
               assert_eq!(.type_uid, 600203)
               assert_eq!(.app.version, "0.10.0")
+              assert_eq!(.metadata.product.name, "akko-mcp-trino")
+              assert!(!exists(.unmapped.server))

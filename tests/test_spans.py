@@ -221,7 +221,8 @@ def test_the_sdk_span_middleware_is_removed_whatever_the_mode():
         build_server(core_config(otel=mode), mcp_factory=lambda *a, **k: mcp)
         names = [type(m).__name__ for m in mcp.middleware]
         assert spans.SDK_MIDDLEWARE not in names
-        assert len(names) == (3 if mode == "on" else 2)  # the binding, and the span with on
+        # the binding, the span with on, and the audit of a call no tool ran for
+        assert len(names) == (4 if mode == "on" else 3)
 
 
 def test_off_sends_no_span_even_with_an_sdk_in_the_process(platform_sdk, monkeypatch):
@@ -515,3 +516,27 @@ def test_a_tool_error_keeps_the_code_the_audit_gave_it(ours):
     (span,) = ours.get_finished_spans()
     assert span.attributes["error.type"] == "USER_ERROR:PERMISSION_DENIED"
     assert spans.REQUEST_ID not in span.attributes
+
+
+def test_a_tool_name_and_an_id_the_client_chose_are_kept_printable_and_bounded(ours):
+    middleware = spans.server_spans("jwt", "stdio")
+
+    class _Ctx:
+        method, params, protocol_version, request_id, meta = (
+            "tools/call",
+            {"name": "probe\n" + "x" * 300},
+            None,
+            "id\r\n" + "9" * 300,
+            None,
+        )
+
+    async def ok(ctx):
+        return {}
+
+    anyio.run(middleware, _Ctx(), ok)
+    (span,) = ours.get_finished_spans()
+    tool = span.attributes["gen_ai.tool.name"]
+    assert (
+        tool == "probe?" + "x" * (spans.TOOL_NAME_CHARS - 6) and span.name == f"tools/call {tool}"
+    )
+    assert span.attributes["jsonrpc.request.id"] == "id??" + "9" * 60

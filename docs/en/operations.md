@@ -192,14 +192,15 @@ of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line)
   "audit_version": 2,
   "instance": "3c9e1f7a2b64",
   "seq": 6,
-  "transport": "streamable-http"
+  "transport": "streamable-http",
+  "server": "akko-mcp-trino"
 }
 ```
 
 | Field | Meaning |
 |---|---|
 | `ts`, `event` | when the line was written (the end of the call), and `tool_call` |
-| `request_id` | the `X-Request-Id` sent by the proxy or gateway in front of the server, when it is a plain identifier (letters, digits, `.`, `_`, `:`, `-`, at most 128 characters), or one the server generated; every response of the MCP endpoint echoes it. A call over stdio gets its own |
+| `request_id` | the `X-Request-Id` sent by a proxy or gateway of `MCP_TRUSTED_PROXIES` in front of the server, when it is a plain identifier (letters, digits, `.`, `_`, `:`, `-`, at most 128 characters), or one the server generated (a client's own header is never read: the id goes to Trino with the call's queries); every response of the MCP endpoint echoes it. A call over stdio gets its own |
 | `tool` | the tool called |
 | `subject` | the verified caller, from `MCP_JWT_USER_CLAIM`; empty when no token was verified (`MCP_AUTH_ENABLED=false`, stdio without `MCP_USER_TOKEN`) |
 | `client_id` | the application the token was issued to, the first of `MCP_JWT_CLIENT_CLAIMS` the token carries (`azp`, then `client_id`); verified with the token, empty without one |
@@ -222,6 +223,7 @@ of 0.9.0, in the same order; the others came with 0.10.0 (version 2 of the line)
 | `audit_version` | `2` since 0.10.0 (0.9.0 wrote version 1 without saying it) |
 | `instance`, `seq` | 12 hexadecimal digits drawn when the process starts, and the rank of the line in that process, from 1, every audit line counted, refusals included. A gap in `seq` within one `instance` is a line lost between the server and the store |
 | `transport` | `stdio`, `streamable-http` or `sse` |
+| `server` | `akko-mcp-trino`, on every line since 0.11.0: a store that keeps the trails of several MCP servers of the same audit format (akko-mcp-atlas writes its own name) tells them apart by it |
 | `line_cut` | only on a line cut to its bound, see below |
 
 The line has no field that could hold the bearer, the SQL text, the arguments of the tool or a
@@ -242,7 +244,7 @@ refused (`busy`, `rate_limited`, see [Configuration](configuration.md#calls-at-o
 An example line, a request without a token, the fifth line of its process:
 
 ```json
-{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:15:18.547Z","level":"INFO","logger":"mcp.audit","event":"refused","request_id":"b81e4d07a2c94f5e8d3a1c6b9e0f2a47","reason":"missing_token","status":401,"client_ip":"198.51.100.7","subject":"","client_id":"","audit_version":2,"instance":"5a0d8c2e91f3","seq":5,"transport":"streamable-http","server":"akko-mcp-trino"}
 ```
 
 | Field | Meaning |
@@ -251,10 +253,11 @@ An example line, a request without a token, the fifth line of its process:
 | `request_id` | as for a call; the client received it in `X-Request-Id` |
 | `reason` | why, a stable code from the table below |
 | `status` | the HTTP status of the answer; `0` over stdio, and for a tool call refused by the server's limits, which is answered within MCP |
-| `tool` | only for a tool call refused by the server's limits: the tool asked for |
+| `tool` | only for a tool call refused before its tool ran: the tool asked for, as the client named it (printable, 64 characters at most, for a tool the server does not expose) |
+| `mcp_client`, `identity_mode`, `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`, `token_id` | only for a tool call refused before its tool ran, after `tool`, and then always: as for a call, so that the refusal joins the client's log, its trace and its token. The schema requires them on a `refused` line that names a `tool` |
 | `client_ip` | as for a call |
 | `repeated`, `since`, `client_ips`, `client_ips_cut` | only on the line that counts refusals not written one by one (below) |
-| `audit_version`, `instance`, `seq`, `transport` | as for a call: a refusal takes its number in the same sequence |
+| `audit_version`, `instance`, `seq`, `transport`, `server` | as for a call: a refusal takes its number in the same sequence |
 | `subject`, `client_id` | those of a token that was verified (a refusal after the token, by an extension or by the transport); empty otherwise. A token the server could not verify names nobody, and none of its claims is written |
 
 | Reason | Status | When |
@@ -284,6 +287,9 @@ An example line, a request without a token, the fifth line of its process:
 | `caller_busy` | 0 | a tool call past `MCP_MAX_CONCURRENT_CALLS_PER_CALLER`, while the server has room for other callers; the agent receives a tool error of `kind` `busy` |
 | `audit_unavailable` | 0 | a tool call while the audit cannot be written, with `MCP_AUDIT_REQUIRED=true` |
 | `rate_limited` | 0 | a tool call past the caller's or the application's rate (`MCP_RATE_LIMIT_*`); the agent receives a tool error of `kind` `rate_limited` with `retry_after_seconds` |
+| `unknown_tool` | 0 | a tool call for a tool the server does not expose; the MCP SDK answers it, and no tool runs |
+| `invalid_arguments` | 0 | a tool call whose arguments the tool's signature refuses (a missing, unknown or mistyped argument), or a call the SDK refuses before any tool runs; the MCP SDK answers it |
+| `cancelled` | 0 | a tool call its client cancelled before its tool ran; a call cancelled once its tool ran has its own line, `error` `cancelled`, and no other |
 
 One reason and one verified caller write at most `MCP_AUDIT_REFUSALS_PER_MINUTE` (600) lines a
 minute; the requests without a verified caller count together. The others of that minute are
@@ -310,8 +316,8 @@ the line before the stop. Example lines, a jwt server that answered four calls a
 request, stopped by SIGTERM:
 
 ```json
-{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"audit_required":false,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca"},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http"}
-{"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http"}
+{"ts":"2026-11-28T16:10:02.114Z","level":"INFO","logger":"mcp.audit","event":"server_start","version":"0.10.0","build":"5e2a9c41d07b3f86a1c4e9d2b70f5a3c8e61d94b","python":"3.12.16","mcp_sdk":"2.3.0","trino_client":"0.340.0","identity_mode":"jwt","auth_required":true,"audit_required":false,"trusted_proxies":0,"extensions":[],"tools":["search_columns","list_catalogs","list_schemas","list_tables","describe_schema","describe_table","profile_table","explain_query","execute_query"],"limits":{"max_rows":100,"query_timeout_s":60.0,"call_timeout_s":120.0,"max_concurrent_calls":32,"rate_limit_caller":600,"rate_limit_client":0,"max_concurrent_calls_per_caller":0},"trino":{"address":"trino:8443","catalog":"tpch","source":"trino-mcp","tls_verify":"ca","user":""},"otel":"off","config_sha256":"4d1f0b9a7c2e3856d0a4f1b7e9c25a3d6b8f0e1c4a7d9b2e5f3c6a0d8b1e4f72","audit_version":2,"instance":"e27b4c90d15a","seq":0,"transport":"streamable-http","server":"akko-mcp-trino"}
+{"ts":"2026-11-28T16:20:41.903Z","level":"INFO","logger":"mcp.audit","event":"server_stop","reason":"signal","uptime_s":639.789,"calls":4,"last_seq":5,"audit_version":2,"instance":"e27b4c90d15a","seq":6,"transport":"streamable-http","server":"akko-mcp-trino"}
 ```
 
 Started again with `TRINO_MAX_ROWS=7`, the next process writes `instance` `6f18a3d2c7e0`,
@@ -323,8 +329,8 @@ Started again with `TRINO_MAX_ROWS=7`, the next process writes `instance` `6f18a
 | `python`, `mcp_sdk`, `trino_client` | the versions of Python, of the MCP SDK and of the Trino client |
 | `identity_mode`, `auth_required`, `audit_required`, `trusted_proxies` | the identity mode, whether a token is required, whether the audit is (`MCP_AUDIT_REQUIRED`, since 0.10.1), how many networks `MCP_TRUSTED_PROXIES` lists |
 | `extensions`, `tools` | the extensions loaded, the tools exposed (a plugin's included) |
-| `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, the two rates per minute |
-| `trino` | `address`, `catalog`, `source`, and `tls_verify`: `system`, `ca` (a bundle the configuration names, never its path) or `off` |
+| `limits` | `max_rows`, `query_timeout_s`, `call_timeout_s`, `max_concurrent_calls`, the two rates per minute, `max_concurrent_calls_per_caller` (since 0.11.0) |
+| `trino` | `address`, `catalog`, `source`, `tls_verify`: `system`, `ca` (a bundle the configuration names, never its path) or `off`, and `user` (since 0.11.0): `TRINO_USER`, the account the server authenticates to Trino with in `service` and `impersonation` modes, empty in `jwt` mode, where Trino authenticates each caller's own token |
 | `otel` | `off` or `on`: whether the server sends its own OpenTelemetry spans (`MCP_OTEL`, see [OpenTelemetry](#opentelemetry)) |
 | `config_sha256` | the SHA-256 of a canonical form of every setting of the core, sorted by name, in which every secret (`MCP_USER_TOKEN`, `TRINO_PASSWORD`, the token exchange's client secret, `MCP_CONTEXT_CANARY`) is only `set` or `unset`: changing a secret leaves it, changing a limit changes it. The settings an extension or a context provider reads on its own are not in it |
 | `reason` | why the server stopped: `signal` (SIGTERM, Ctrl+C), `stdin_closed` (the host closed stdio), `error` (a start that failed, such as a port in use, or an exception) |
@@ -343,7 +349,9 @@ whatever `X-Forwarded-For` says: a header a client wrote is never taken for an a
 ingress, a router or a gateway, set `MCP_TRUSTED_PROXIES` to their addresses, as CIDR (chart:
 `server.trustedProxies`). The server then reads `X-Forwarded-For` from the right, skips the
 trusted proxies, and keeps the first address that is not one; a malformed entry stops the reading
-at the last trusted hop.
+at the last trusted hop. The same rule holds for `X-Request-Id` and `traceparent`: read from a
+trusted proxy only, never from a client, which could otherwise choose the id a call goes to Trino
+with.
 
 ### Joining Trino's history
 
@@ -385,8 +393,9 @@ The client info of a call, in `jwt` mode:
 
 An empty field is left out. `subject` comes last, in `service` mode only: there Trino sees
 `TRINO_USER` for every caller, and the client info is the only place in Trino's history that
-names who called; in the other modes Trino's `user` is the caller already. Past 1 KiB, fields are
-dropped from the end. Each value is bounded and printable; `mcp_client` is what the MCP client
+names who called; in the other modes Trino's `user` is the caller already. Past 1 KiB, the declared
+fields are dropped first (`mcp_client`, `trace_id`, `client_id`, `tool`, `v`): `app`, `request_id`
+and `subject` always stay. Each value is bounded and printable; `mcp_client` is what the MCP client
 declared, never verified, as in the audit line.
 
 The comment is for an audit that keeps the statement and nothing else, such as a policy
@@ -456,7 +465,7 @@ audit line say who called.
 |---|---|---|
 | `MCP_LOG_FORMAT` | `text`, stderr kept by the host | `json`, read by the cluster's collector |
 | `MCP_EXTENSIONS` | none (the core tags every query) | `token-policy` when the identity provider gives scopes |
-| `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id` |
+| `MCP_TRUSTED_PROXIES` | none | the ingress controller or the router; the edge sets `X-Request-Id`, read from them only |
 | identity | `service`, announced at start | `jwt` or `impersonation`, the door strict; `service` only for a named technical account |
 | health port | none (stdio) | `networkPolicy.enabled: true`, `/metrics` open to Prometheus only |
 | OpenTelemetry | `MCP_OTEL=off` | `off`, or `on` with the `otel` extra and the platform's collector (see [OpenTelemetry](#opentelemetry)) |

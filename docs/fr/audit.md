@@ -40,8 +40,9 @@ client.
 | Quelle instruction ? | `sql_sha256`, l'empreinte du texte que garde Trino | `query` | plugin propre à Trino : `reqData` |
 | Quelles tables ? | `tables`, celles que nomme l'instruction | les tables lues, vues résolues | `resource` de chaque décision |
 | Avec quel résultat ? | `ok`, `error` (un code), `rows`, `truncated` | `query_state`, `error_code` | `result`, `policy` |
-| Refusé avant tout tool ? | `event=refused`, `reason`, `status` | non | non |
-| Quelle configuration tournait ? | `server_start` : `version`, `build`, `config_sha256` | | `policy_version` |
+| Refusé avant tout tool ? | `event=refused`, `reason`, `status` ; pour un appel de tool, `tool`, `rpc_id` et `trace_id` aussi | non | non |
+| Quelle configuration tournait ? | `server_start` : `version`, `build`, `config_sha256`, `trino.user` (le compte Trino propre au serveur, s'il en a un) | | `policy_version` |
+| Quel serveur l'a écrite ? | `server` (`akko-mcp-trino`), sur chaque ligne | `client_info.app` | non |
 | La piste est-elle complète ? | `seq` sans trou pour chaque `instance`, `server_stop.last_seq` | | |
 
 ## Relier un appel à Trino et à Ranger
@@ -83,7 +84,9 @@ jq -c --arg id "$REQUEST_ID" 'select(.request_id == $id)' audit.jsonl > call.jso
 jq '{ts, subject, client_id, trino_user, tool, ok, error, duration_ms, query_ids, sql_sha256, tables}' call.json
 ```
 
-Une requête refusée avant tout tool a aussi sa ligne, avec sa raison :
+Une requête refusée avant tout tool a aussi sa ligne, avec sa raison : à la porte, par les
+limites du serveur, pour un appel de tool que le serveur ne prend pas (`unknown_tool`,
+`invalid_arguments`), et pour un appel annulé avant que son tool s'exécute (`cancelled`) :
 
 ```bash
 jq -c 'select(.event == "refused") | {ts, request_id, reason, status, client_ip}' audit.jsonl
@@ -217,6 +220,7 @@ OCSF, et comme attribut en OpenTelemetry : rien d'une ligne n'est perdu.
 | `seq` | `event.sequence` | `metadata.sequence` | `seq` |
 | `instance` | `service.node.name` | `unmapped.instance` | `instance` |
 | `version` | `service.version` | `metadata.product.version`, `app.version` | `version` |
+| `server` | `service.name` | `metadata.product.name`, `api.service.name` | `server` |
 
 ### Vector
 

@@ -119,10 +119,22 @@ def test_the_start_says_what_ran_and_with_which_settings_never_a_secret():
         "catalog": config.trino_catalog,
         "source": config.server_name,
         "tls_verify": "system",
+        "user": "svc",  # TRINO_USER, the account every query runs as in service mode
     }
     assert fields["limits"]["max_rows"] == config.max_rows
+    limits = fields["limits"]
+    assert limits["max_concurrent_calls_per_caller"] == config.max_concurrent_calls_per_caller
     assert fields["config_sha256"] == lifecycle.config_digest(config)
     assert not any(value in json.dumps(fields) for value in SECRETS.values())
+
+
+@pytest.mark.parametrize(
+    ("mode", "account"), [("service", "svc"), ("impersonation", "svc"), ("jwt", "")]
+)
+def test_the_start_names_the_servers_own_trino_account_when_it_has_one(mode, account):
+    # In jwt mode Trino authenticates each caller's own token: the server has no account.
+    config = core_config(trino_identity_mode=mode)
+    assert lifecycle.start_fields(config, [])["trino"]["user"] == account
 
 
 @pytest.mark.parametrize(

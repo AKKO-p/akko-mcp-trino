@@ -152,15 +152,31 @@ def test_the_client_info_stays_within_its_bound_and_printable():
     assert len(info["client_id"]) == 128
 
 
-def test_past_the_bound_fields_are_dropped_from_the_end(monkeypatch):
+def test_past_the_bound_the_declared_fields_go_first_and_the_caller_stays(monkeypatch):
+    # In service mode the client info is the only place in Trino's history that names the
+    # caller: past the bound, what the client declared goes first, never the subject.
     from akko_mcp_trino import trino_call
 
     monkeypatch.setattr(trino_call, "CLIENT_INFO_MAX_BYTES", 120)
     with _Call(principal=ALICE):
         text = trino_call.client_info(core_config(trino_identity_mode="service"))
-    order = ["app", "v", "request_id", "tool", "mcp_client", "client_id", "trace_id", "subject"]
-    kept = list(json.loads(text))
-    assert len(text) <= 120 and kept == order[: len(kept)] and "subject" not in kept
+    kept = json.loads(text)
+    assert len(text) <= 120
+    assert {"app", "request_id", "subject"} <= set(kept) and "mcp_client" not in kept
+    assert kept["subject"] == ALICE.subject
+    monkeypatch.setattr(trino_call, "CLIENT_INFO_MAX_BYTES", 70)
+    with _Call(principal=ALICE):
+        text = trino_call.client_info(core_config(trino_identity_mode="service"))
+    assert set(json.loads(text)) == {"app", "request_id", "subject"}
+
+
+def test_the_fields_that_always_stay_fit_the_bound_at_their_widest():
+    quoted = Principal(subject='"' * 500, client_id='"' * 500, token_id="")
+    with _Call(principal=quoted, tool="t" * 128, request_id="r" * 128):
+        text = client_info(core_config(trino_identity_mode="service"))
+    info = json.loads(text)
+    assert len(text.encode()) <= CLIENT_INFO_MAX_BYTES
+    assert info["subject"] == '"' * 128 and info["request_id"] == "r" * 128
 
 
 def test_a_request_id_that_is_no_plain_token_is_never_sent():

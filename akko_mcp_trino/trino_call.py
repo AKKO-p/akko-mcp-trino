@@ -42,6 +42,11 @@ CLIENT_INFO_MAX_BYTES = 1024
 _TOKEN = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 # The longest declared value the client info keeps (client_id, subject).
 _DECLARED_CHARS = 128
+# Past CLIENT_INFO_MAX_BYTES, the fields the client info drops, in this order: what the client
+# declared first, never ``app``, ``request_id`` nor ``subject``, which name the call and, in
+# ``service`` mode, the only trace of the caller in Trino's history. Those three, each bounded
+# (128 printable characters, at most doubled by JSON's escapes), always fit.
+_DROP_FIRST = ("mcp_client", "trace_id", "client_id", "tool", "v")
 
 
 def _token(value: Any) -> str:
@@ -81,7 +86,8 @@ def call_tags(config: Config) -> list[str]:
 
 def client_info(config: Config) -> str:
     """The ``X-Trino-Client-Info`` of a query run now: compact JSON, empty fields left out,
-    at most ``CLIENT_INFO_MAX_BYTES`` (fields dropped from the end past it)."""
+    at most ``CLIENT_INFO_MAX_BYTES`` (past it, fields dropped in the order of `_DROP_FIRST`,
+    so that ``request_id`` and ``subject`` stay)."""
     principal = current_principal()
     trace_id, _, _ = current_trace()
     fields = {
@@ -100,8 +106,10 @@ def client_info(config: Config) -> str:
     }
     kept = {name: value for name, value in fields.items() if value}
     text = json.dumps(kept, separators=(",", ":"))
-    while len(text) > CLIENT_INFO_MAX_BYTES:
-        kept.popitem()
+    for name in _DROP_FIRST:
+        if len(text) <= CLIENT_INFO_MAX_BYTES:
+            break
+        kept.pop(name, None)
         text = json.dumps(kept, separators=(",", ":"))
     return text
 

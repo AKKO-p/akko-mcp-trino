@@ -41,7 +41,7 @@ from .execution import CallGate
 from .extensions import Extension
 from .parse_pool import ParsePool
 from .sql_guard import parse_extra_reads
-from .tools import audited, register_query_tools
+from .tools import audited, register_query_tools, unrun_calls
 from .trino_client import TrinoClient, resolve_identity
 
 # A tool registrar receives (mcp, client) or (mcp, client, tools) and adds its tools.
@@ -278,10 +278,15 @@ def build_server(
     # MCP_OTEL=on, the server's own span wraps each request, inside the binding it reads.
     spans.drop_sdk_spans(mcp)
     middleware = getattr(mcp, "middleware", None)
+    # The tools the server exposes, known once they are all registered: a tools/call for any
+    # other name is refused unknown_tool.
+    known: set[str] = set()
     if isinstance(middleware, list):
         middleware.append(request_binding(metrics))
         if config.otel == "on":
             middleware.append(spans.server_spans(config.trino_identity_mode, config.transport))
+        # Inside the binding: the line of a call no tool ran for says what the request said.
+        middleware.append(unrun_calls(audit, metrics, known, config.trino_identity_mode))
     # The loop is only built here: its thread starts once every tool is registered.
     loop = ContextLoop()
     context = None
@@ -346,6 +351,7 @@ def build_server(
         else:
             registrar(plugin_view, client)
     exposed = _expose(config, mcp, plugin_view.names)
+    known.update(exposed)
     if tools_exposed is not None:
         tools_exposed(exposed)
     if context is not None:

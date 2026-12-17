@@ -380,7 +380,8 @@ def test_a_request_without_a_token_is_refused_audited_and_counted():
 def test_an_invalid_token_is_refused_with_its_reason_and_never_written():
     sink, metrics = InMemoryAudit(), Metrics()
     provider = _Check(TokenVerdict(None, "wrong_audience"))
-    client = TestClient(_app(provider, audit=sink, metrics=metrics))
+    app = _app(provider, audit=sink, metrics=metrics, proxies=_nets("10.0.0.0/8"))
+    client = TestClient(app, client=("10.0.0.5", 4242))  # behind the trusted gateway
     r = client.post("/mcp", headers={"Authorization": f"Bearer {TOKEN}", "X-Request-Id": "e-1"})
     assert r.status_code == 401
     line = sink.events[0].as_dict()
@@ -839,7 +840,9 @@ def test_the_server_installs_the_binding_when_the_sdk_has_middleware():
             self.middleware = []
 
     mcp, _ = build_server(core_config(), mcp_factory=lambda name, **_: _WithMiddleware())
-    assert len(mcp.middleware) == 1 and mcp.middleware[0].__qualname__.startswith("request_binding")
+    binding, unrun = mcp.middleware
+    assert binding.__qualname__.startswith("request_binding")
+    assert unrun.__qualname__.startswith("unrun_calls")
 
 
 # ---- readiness

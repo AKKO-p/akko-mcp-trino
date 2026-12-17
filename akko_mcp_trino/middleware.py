@@ -26,9 +26,11 @@ answers anyone else as if the session did not exist.
 The digest of the MCP session a request names (``Mcp-Session-Id``, or the ``session_id`` of
 an SSE message) is bound for the audit line of its tool call, never the id itself.
 
-Every request gets a request id — honoured from `X-Request-Id` when the edge
-sent a plain token (letters, digits, `.`, `_`, `:`, `-`, at most 128), generated
-otherwise — echoed on the response and exposed to the tools for the audit.
+Every request gets a request id — honoured from `X-Request-Id` when a trusted proxy (one of
+``MCP_TRUSTED_PROXIES``, as for ``traceparent``) sent a plain token (letters, digits, `.`,
+`_`, `:`, `-`, at most 128), generated otherwise — echoed on the response and exposed to the
+tools for the audit. A client's own header is never taken for the gateway's: the id goes to
+Trino with the call's queries and joins the audit trails.
 Every refusal carries an `X-Reason` header naming the cause; the body never
 carries the token.
 
@@ -212,7 +214,8 @@ def session_owner(principal: Principal) -> AuthenticatedUser:
 
 
 def _request_id(sent: str | None) -> str:
-    """The edge's id when it is a plain token, a fresh one otherwise."""
+    """The edge's id when it is a plain token, a fresh one otherwise; ``sent`` is None when
+    the peer is not a trusted proxy."""
     return sent if sent and _REQUEST_ID_RE.match(sent) else uuid.uuid4().hex
 
 
@@ -261,12 +264,13 @@ class AuthIdentityMiddleware:
             await JSONResponse(document)(scope, receive, send)
             return
         headers = {k.decode("latin-1"): v.decode("latin-1") for k, v in scope.get("headers", [])}
-        request_id = _request_id(headers.get(REQUEST_ID_HEADER))
+        from_proxy = self._from_proxy(scope)
+        request_id = _request_id(headers.get(REQUEST_ID_HEADER) if from_proxy else None)
         send = _echoing(send, request_id)
         rid_token = set_current_request_id(request_id)
         ip_token = set_current_client_ip(client_address(scope, self._proxies))
         session_token = set_current_mcp_session(session_id_of(scope, headers))
-        edge_token = set_edge_trace(self._edge_trace(scope))
+        edge_token = set_edge_trace(self._edge_trace(scope) if from_proxy else ("", ""))
         try:
             await self._handle(scope, receive, send, headers)
         finally:
@@ -275,13 +279,16 @@ class AuthIdentityMiddleware:
             reset_current_client_ip(ip_token)
             reset_current_request_id(rid_token)
 
-    def _edge_trace(self, scope: Mapping[str, Any]) -> tuple[str, str]:
-        """The trace context of the ``traceparent`` header, read only when the peer is a
-        trusted proxy: a client's own header is never taken for the gateway's. More than one
-        header, or a value that is not a valid traceparent, is ignored and counted."""
+    def _from_proxy(self, scope: Mapping[str, Any]) -> bool:
+        """Whether the peer is a trusted proxy, whose ``X-Request-Id`` and ``traceparent``
+        are read: a client's own headers are never taken for the gateway's."""
         client = scope.get("client") or ("",)
-        if not self._proxies or not _trusted(str(client[0] or ""), self._proxies):
-            return ("", "")
+        return bool(self._proxies) and _trusted(str(client[0] or ""), self._proxies)
+
+    def _edge_trace(self, scope: Mapping[str, Any]) -> tuple[str, str]:
+        """The trace context of the ``traceparent`` header of a trusted proxy (`_from_proxy`).
+        More than one header, or a value that is not a valid traceparent, is ignored and
+        counted."""
         values = [
             value.decode("latin-1")
             for name, value in scope.get("headers", [])

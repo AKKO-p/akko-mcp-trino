@@ -81,6 +81,21 @@ DEFAULT_REFUSALS_PER_MINUTE = 600
 REFUSALS_WINDOW_SECONDS = 60.0
 # The addresses the line that counts refusals names; the others are counted.
 REPEATED_ADDRESSES = 20
+# The fields of a tool call's request that its ``refused`` line carries after ``tool``, as the
+# line of a call that ran does; the same as akko-mcp-atlas, for one SIEM parser.
+TOOL_REFUSAL_FIELDS = (
+    "mcp_client",
+    "identity_mode",
+    "protocol_version",
+    "rpc_id",
+    "mcp_session",
+    "trace_id",
+    "parent_span_id",
+    "trace_origin",
+    "token_id",
+)
+# The fields of a refused tool call that name its request: the line that counts refusals has none.
+PER_REQUEST = ("tool", *TOOL_REFUSAL_FIELDS)
 
 # What a line says it is.
 TOOL_CALL = "tool_call"
@@ -93,8 +108,12 @@ MCP_CLIENT_VERSION_CHARS = 32
 # The longest protocol revision and JSON-RPC id a line keeps; the client declares them too.
 PROTOCOL_VERSION_CHARS = 16
 RPC_ID_CHARS = 64
-# The version of the line's format: 1 for 0.9 (implicit), 2 since 0.10.0.
+# The version of the line's format: 1 for 0.9 (implicit), 2 since 0.10.0. The same version 2 is
+# written by akko-mcp-atlas: the same SIEM parsers read both servers' lines.
 AUDIT_VERSION = 2
+# The server every line comes from: a store that keeps the trails of several MCP servers (this
+# one and akko-mcp-atlas, say) tells them apart by it.
+SERVER = "akko-mcp-trino"
 # The most bytes a serialized line may take. Container runtimes split a log line past 16 KiB
 # (CRI, Docker's json-file), and a collector that is not told to join them keeps two halves.
 MAX_LINE_BYTES = 15000
@@ -155,6 +174,12 @@ def _declared(text: Any, limit: int) -> str:
         return ""
     kept = "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in text[:limit])
     return kept.strip()
+
+
+def declared(text: Any, limit: int) -> str:
+    """A name the client declares (a tool it asks for, say), as a line may keep it: printable
+    ASCII only, at most ``limit`` characters; anything but text is nothing."""
+    return _declared(text, limit)
 
 
 def mcp_client_label(name: Any, version: Any) -> str:
@@ -327,6 +352,8 @@ LIFECYCLE_FIELDS = frozenset(
         "limits",
         "trino",
         "config_sha256",
+        "audit_required",
+        "otel",
         "uptime_s",
         "calls",
         "last_seq",
@@ -352,6 +379,11 @@ CORE_FIELDS = frozenset(
         "reason",
         "status",
         "extra_dropped",
+        # The line that counts the refusals not written one by one.
+        "repeated",
+        "since",
+        "client_ips",
+        "client_ips_cut",
         # Since 0.10.0: what the call did, the request as the client declared it, and the
         # numbering of the lines.
         "protocol_version",
@@ -373,6 +405,7 @@ CORE_FIELDS = frozenset(
         "instance",
         "seq",
         "transport",
+        "server",
         "line_cut",
         *LIFECYCLE_FIELDS,
     }
@@ -522,9 +555,12 @@ class RefusalEvent:
     are those of a verified token, empty otherwise: a token the server could not verify
     names nobody, and none of its claims is written.
 
-    A tool call the server's limits refused (``busy``, ``rate_limited``) is answered within
+    A tool call refused before its tool ran (by the server's limits, ``busy``,
+    ``rate_limited``, or for a tool or arguments the server does not take) is answered within
     MCP, not by an HTTP status: its ``status`` is 0, as over stdio, and its line names the
-    ``tool``; a refusal at the door names none."""
+    ``tool``, then the request as a call's line names it (`TOOL_REFUSAL_FIELDS`: the MCP
+    client, the identity mode, what the client declared of the request, the trace it belongs
+    to and the id of its token); a refusal at the door names none of them."""
 
     request_id: str
     reason: str
@@ -534,10 +570,20 @@ class RefusalEvent:
     client_id: str = ""
     ts: str = field(default_factory=utc_now)
     tool: str = ""
+    mcp_client: str = ""
+    identity_mode: str = ""
+    protocol_version: str = ""
+    rpc_id: str = ""
+    mcp_session: str = ""
+    trace_id: str = ""
+    parent_span_id: str = ""
+    trace_origin: str = ""
+    token_id: str = ""
 
     def as_dict(self) -> dict:
-        """The line as a plain dict, ready for JSON; ``tool`` only for a refused tool call."""
-        line = {
+        """The line as a plain dict, ready for JSON; ``tool`` and the fields of the request
+        (`TOOL_REFUSAL_FIELDS`) only for a refused tool call."""
+        line: dict[str, Any] = {
             "ts": self.ts,
             "event": REFUSED,
             "request_id": self.request_id,
@@ -549,6 +595,7 @@ class RefusalEvent:
         }
         if self.tool:
             line["tool"] = self.tool
+            line.update((name, getattr(self, name)) for name in TOOL_REFUSAL_FIELDS)
         return line
 
 
@@ -799,7 +846,8 @@ class _Refusals:
             "since": self.first["ts"],
             "client_ips": list(self.addresses),
         }
-        line.pop("tool", None)  # they may have asked for several
+        for key in PER_REQUEST:  # they may have asked for several tools, in several requests
+            line.pop(key, None)
         if self.addresses_cut:
             line["client_ips_cut"] = self.addresses_cut
         return line
@@ -813,8 +861,9 @@ class LoggingAudit:
     the fields of its own line rather than as a string inside it.
 
     Every line ends with ``audit_version``, ``instance`` (12 hexadecimal digits drawn when the
-    sink is made, one per process in the server), ``seq`` (the rank of the line, from 1) and
-    ``transport``; the lines are written in the order of their ``seq``. A line past
+    sink is made, one per process in the server), ``seq`` (the rank of the line, from 1),
+    ``transport`` and ``server`` (`SERVER`); the lines are written in the order of their
+    ``seq``. A line past
     ``max_bytes`` is cut (``bounded_line``).
 
     With ``refusals_per_minute`` above 0, a minute holds at most that many ``refused`` lines of
@@ -860,10 +909,14 @@ class LoggingAudit:
         return self._seq
 
     def _write(self, line: dict, seq: int) -> None:
-        """Stamp ``line`` with the version, the instance, ``seq`` and the transport, bound it
-        and log it; under the lock."""
+        """Stamp ``line`` with the version, the instance, ``seq``, the transport and the
+        server, bound it and log it; under the lock."""
         line.update(
-            audit_version=AUDIT_VERSION, instance=self.instance, seq=seq, transport=self.transport
+            audit_version=AUDIT_VERSION,
+            instance=self.instance,
+            seq=seq,
+            transport=self.transport,
+            server=SERVER,
         )
         line = bounded_line(line, self._max_bytes)
         self._log.info(_dumps(line), extra={"audit": line})

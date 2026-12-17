@@ -5,6 +5,11 @@
 #   docker compose -f integration/compose.yaml -f integration/trace/compose.yaml ...
 #
 # Paths are relative to integration/, the directory of the first file.
+#
+# The checker plays the gateway in front of every server: the compose network's peers are
+# trusted proxies, whose X-Request-Id each server takes, and the checks find each call's lines
+# by the id they sent. mcp-untrusted trusts none, as a server reached by its clients directly.
+x-checker: &checker 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
 
 services:
   # Trino 484, as in the integration suite, with two event listeners besides: what Trino keeps
@@ -64,16 +69,19 @@ services:
   mcp-jwt:
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       # run.sh restarts it with another limit: another config_sha256.
       TRINO_MAX_ROWS: ${TRACE_MAX_ROWS:-100}
 
   mcp-impersonation:
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
 
   mcp-service:
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
 
   # The jwt server with the sessions of 0.8 (MCP_STATELESS_HTTP=false): a client of the
   # 2025-11-25 revision gets an Mcp-Session-Id, whose digest the line carries.
@@ -83,19 +91,31 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_STATELESS_HTTP: "false"
       MCP_RESOURCE_URL: http://mcp-stateful:3000/mcp
 
   # The jwt server behind a gateway: the compose network's peers are trusted proxies, so the
-  # traceparent header they set is read (trace_origin edge). mcp-jwt trusts none.
+  # traceparent header they set is read (trace_origin edge).
   mcp-edge:
     extends: {file: compose.yaml, service: mcp-jwt}
     depends_on:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
-      MCP_TRUSTED_PROXIES: 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-edge:3000/mcp
+
+  # The jwt server reached by its clients directly: it trusts no proxy, so neither the
+  # traceparent nor the X-Request-Id a client sends is read; it makes a request id of its own.
+  mcp-untrusted:
+    extends: {file: compose.yaml, service: mcp-jwt}
+    depends_on:
+      trino: {condition: service_healthy}
+    environment:
+      MCP_LOG_FORMAT: json
+      MCP_RESOURCE_URL: http://mcp-untrusted:3000/mcp
+      MCP_TRUSTED_PROXIES: ""
 
   # service mode behind a token check: Trino sees the service account, the line the caller.
   mcp-service-token:
@@ -104,6 +124,7 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_AUTH_ENABLED: "true"
       MCP_AUTH_REQUIRED: "true"
       MCP_JWKS_URL: https://keycloak:8443/realms/integration/protocol/openid-connect/certs
@@ -119,6 +140,7 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-quiet:3000/mcp
       TRINO_TRACE_TOKEN: "off"
       TRINO_CLIENT_INFO: "off"
@@ -132,6 +154,7 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-log-error:3000/mcp
       MCP_LOG_LEVEL: ERROR
       # Short enough for a statement that scans a large table to time out in the scenario.
@@ -143,6 +166,7 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-log-debug:3000/mcp
       MCP_LOG_LEVEL: DEBUG
 
@@ -160,6 +184,7 @@ services:
       trino: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-otel:3000/mcp
       MCP_OTEL: "on"
       OTEL_SERVICE_NAME: akko-mcp-trino
@@ -174,6 +199,7 @@ services:
       trino: {condition: service_healthy}
     environment: &agent-environment
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-otel-agent:3000/mcp
       MCP_OTEL: "on"
       OTEL_SERVICE_NAME: akko-mcp-trino-agent
@@ -259,6 +285,7 @@ services:
       trino-ranger: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-ranger:3000/mcp
       TRINO_HOST: trino-ranger
       TRINO_SQL_COMMENT: "on"
@@ -270,6 +297,7 @@ services:
       trino-ranger24: {condition: service_healthy}
     environment:
       MCP_LOG_FORMAT: json
+      MCP_TRUSTED_PROXIES: *checker
       MCP_RESOURCE_URL: http://mcp-ranger24:3000/mcp
       TRINO_HOST: trino-ranger24
       TRINO_SQL_COMMENT: "on"
