@@ -96,7 +96,7 @@ async def calls(bearer: str, user: str, nations: str) -> None:
                 text(result)[:160],
             )
             result = await session.call_tool("execute_query", {"sql": "DELETE FROM tiny.nation"})
-            refused = result.is_error or '"kind": "read_only"' in text(result)
+            refused = result.is_error and '"kind": "read_only"' in text(result)
             check(f"{user}: a write is refused", bool(refused), text(result)[:160])
 
 

@@ -334,7 +334,7 @@ def test_a_slot_is_held_by_a_thread_until_it_really_ends():
 
     gate = CallGate(1, grace_seconds=0.01)
     tool = audited(None, stuck, budget_seconds=0.05, gate=gate)
-    assert json.loads(asyncio.run(tool()))["kind"] == "time_budget"
+    assert _payload(asyncio.run(tool()))["kind"] == "time_budget"
     assert gate.running == 1
     assert _payload(asyncio.run(tool()))["kind"] == "busy"
     release.set()
@@ -472,7 +472,7 @@ def test_past_its_budget_a_call_answers_its_error_whatever_its_thread_waits_on()
     tool = audited(audit, stuck, budget_seconds=0.3, gate=CallGate(2, grace_seconds=0.1))
     start = time.perf_counter()
     try:
-        out = json.loads(asyncio.run(tool()))
+        out = _payload(asyncio.run(tool()))
         took = time.perf_counter() - start
     finally:
         release.set()
@@ -500,7 +500,7 @@ def test_a_coroutine_tool_past_its_budget_is_stopped():
         await asyncio.sleep(0.01)
         return out
 
-    assert json.loads(asyncio.run(scenario()))["kind"] == "time_budget" and stopped == [True]
+    assert _payload(asyncio.run(scenario()))["kind"] == "time_budget" and stopped == [True]
 
 
 def test_a_call_without_budget_waits_for_its_tool():

@@ -168,6 +168,11 @@ Trino's history, by its trace token, says which queries each one sent.
   the line's `subject`, and the `subject` of `client_info` in Trino's history, say who called.
 - **What the client declared.** `mcp_client` is what the MCP client said it is, never verified;
   `client_id` is verified.
+- **The session, without one.** Over streamable HTTP without a session
+  (`MCP_STATELESS_HTTP=true`, the default), `mcp_session` is empty on every line, the `refused`
+  line of a tool call included, and so is `mcp_client` for a client of the 2025-11-25 revision,
+  which declares itself only in its initialization: such a refusal joins its client by
+  `request_id`, `rpc_id`, `trace_id` and `token_id`, never by session.
 
 ## Sending the trail to a SIEM
 

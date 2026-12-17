@@ -107,6 +107,7 @@ from .errors import (
     TIME_BUDGET,
     explain_error,
     metadata_view_error,
+    tool_error,
 )
 from .execution import LATE, CallGate, Refusal, default_gate
 from .identity import current_principal, current_subject
@@ -437,7 +438,9 @@ def audited(
     (``busy``, ``rate_limited``) answers an MCP tool error and leaves a `RefusalEvent`; a
     call whose client stopped waiting has its Trino queries cancelled and its line says
     ``cancelled``. With ``MCP_AUDIT_REQUIRED=true``, an answer whose line cannot be written is
-    replaced by an ``audit_unavailable`` error.
+    replaced by an ``audit_unavailable`` error. Every error, the tool's own ``{"error": …}``
+    included, reaches the agent as an MCP tool error (`tool_error`): ``isError: true``, its
+    JSON as the text, no structured content.
 
     The wrapper is a coroutine function, whatever ``fn``: the SDK awaits it in its event
     loop, and a synchronous ``fn`` runs in a thread of the gate."""
@@ -453,7 +456,9 @@ def audited(
             return out.result()
         # The line is recorded: with MCP_AUDIT_REQUIRED=true, it is written before the answer.
         unaudited = await runner.unaudited(mark)
-        return out if unaudited is None else unaudited.result()
+        if unaudited is not None:
+            return unaudited.result()
+        return out if _error_of(out) is None else tool_error(out)
 
     async def audited_call(runner: CallGate, args: tuple, kwargs: dict[str, Any]) -> Any:
         with _Call(audit, tool, budget_seconds, max_names, identity_mode) as call:

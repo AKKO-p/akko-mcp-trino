@@ -14,6 +14,8 @@ All notable changes to this project are documented here. The format follows
 - `server_start`: `limits.max_concurrent_calls_per_caller`, and `trino.user`, the server's own Trino account (`TRINO_USER`) in `service` and `impersonation` modes, empty in `jwt` mode.
 
 ### Changed
+- Every error a tool answers is an MCP tool error (`isError: true`), as the MCP specification asks of a tool execution error ("reported in tool results with `isError: true`", revision 2026-07-28, [Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling)): an error Trino answered (`syntax`, `permission`, `table`…), an argument the server refused (`invalid_argument`, `read_only`, a cursor included), a call past its budget (`time_budget`), `unavailable`, for a built-in tool and a tool a plugin adds alike. Only the refusals of the gate (`busy`, `rate_limited`, `audit_unavailable`) carried it before. The text is the same JSON, with the same `kind`; an error carries no `structuredContent`, even from a tool that declares an output schema. One function makes every error, `akko_mcp_trino.errors.tool_error`. The audit line, the metrics and the span of such a call do not change. akko-mcp-atlas does the same (see MIGRATING).
+- `akko_mcp_trino.testing`: the gate contract reads the text of an error result, and requires a hidden and a missing table to answer the same `isError`.
 - `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` defaults to `4` (was `0`, no limit): one caller, an agent that fans out its calls, can no longer take every slot of a pod. Calls without a verified caller count as one caller: with the door off, or every user behind one technical account, set `0` or a larger value (see MIGRATING.md).
 - Every `busy` error carries `retry_after_seconds` (`2`), as `rate_limited` does: the gate's `busy` and `caller_busy`, `profile_table` past `MCP_PROFILE_MAX_CONCURRENT`, and a statement of the same caller still being checked. The hints say the same.
 - Helm chart: the README has a Call limits section (each value, its variable, its default, its refusal, its audit and metric reason, and how to size it), and `ci/production-values.yaml` sets every limit explicitly.
@@ -22,6 +24,7 @@ All notable changes to this project are documented here. The format follows
 - OpenTelemetry: the span of a `tools/call` keeps the tool name the client sent printable and at most 64 characters, in its name and in `gen_ai.tool.name`, and `jsonrpc.request.id` as the audit keeps it.
 
 ### Documentation
+- Over streamable HTTP without a session (`MCP_STATELESS_HTTP=true`, the default), `mcp_session` is empty on the `refused` line of a tool call too, and so is `mcp_client` for a client of the 2025-11-25 revision ([Audit](docs/en/audit.md), [Operations](docs/en/operations.md)).
 - Every limit is per pod: with N replicas, a caller gets N times each limit. The quota of the whole service, per verified identity, belongs in the gateway in front of the pods; [Security](docs/en/security.md#a-limit-for-the-whole-service-in-the-gateway) gives an example with the global rate limit of Envoy, keyed on the verified subject of the token.
 
 ## [0.10.3] - 2026-12-16
