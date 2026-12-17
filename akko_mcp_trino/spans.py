@@ -20,10 +20,18 @@ from importlib.util import find_spec
 from typing import Any, Callable, Iterator, Mapping, Optional
 
 from . import __version__
-from .audit import current_mcp_session, current_request_id, current_trace
+from .audit import (
+    current_mcp_session,
+    current_request_id,
+    current_trace,
+    declared,
+    rpc_label,
+)
 
 SCOPE = "akko_mcp_trino"
 REQUEST_ID = "akko.mcp_trino.request_id"
+# The longest tool name a span keeps: the client chose it, and a span's name holds it.
+TOOL_NAME_CHARS = 64
 IDENTITY_MODE = "akko.mcp_trino.identity_mode"
 TRACEPARENT = "traceparent"
 MISSING_EXTRA = (
@@ -171,7 +179,8 @@ def server_spans(identity_mode: str, transport: str) -> Callable[[Any, Callable[
         method = getattr(ctx, "method", "") or ""
         params = getattr(ctx, "params", None)
         name = params.get("name") if isinstance(params, Mapping) else None
-        target = name if isinstance(name, str) else None
+        # The client chose the name: a span keeps it printable and bounded, as the audit does.
+        target = declared(name, TOOL_NAME_CHARS) or None
         attributes: dict[str, Any] = {
             "mcp.method.name": method,
             "network.transport": _NETWORK_TRANSPORT.get(transport, "tcp"),
@@ -180,9 +189,9 @@ def server_spans(identity_mode: str, transport: str) -> Callable[[Any, Callable[
         protocol = getattr(ctx, "protocol_version", None)
         if protocol:
             attributes["mcp.protocol.version"] = str(protocol)
-        request_id = getattr(ctx, "request_id", None)
-        if request_id is not None:
-            attributes["jsonrpc.request.id"] = str(request_id)
+        request_id = rpc_label(getattr(ctx, "request_id", None))
+        if request_id:
+            attributes["jsonrpc.request.id"] = request_id
         if method == "tools/call":
             attributes["gen_ai.operation.name"] = "execute_tool"
             if target is not None:

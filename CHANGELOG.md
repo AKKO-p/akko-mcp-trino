@@ -6,6 +6,16 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `server` (`akko-mcp-trino`) on every audit line, after `transport`, declared and required in `docs/audit-schema-v2.json`: a store that keeps the trails of several MCP servers of the same format (akko-mcp-atlas writes its own name) tells them apart. The Vector example maps it to ECS `service.name` and OCSF `metadata.product.name`.
+- A `tools/call` the MCP SDK refuses before any tool runs leaves a `refused` audit line and counts in `mcp_trino_request_refusals_total`: reason `unknown_tool` for a tool the server does not expose (its name kept printable, 64 characters at most), `invalid_arguments` for arguments the tool's signature refuses. Such a call left no trace before.
+- A tool call refused before its tool ran (`busy`, `caller_busy`, `rate_limited`, `audit_unavailable`, and the two above) names its request on its `refused` line, as a call's line does: `protocol_version`, `rpc_id`, `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`.
+- `server_start`: `limits.max_concurrent_calls_per_caller`, and `trino.user`, the server's own Trino account (`TRINO_USER`) in `service` and `impersonation` modes, empty in `jwt` mode.
+
+### Changed
+- `X-Trino-Client-Info` past 1 KiB drops what the client declared first (`mcp_client`, `trace_id`, `client_id`, `tool`, `v`), never `request_id` nor `subject`: in `service` mode the subject is the only trace of the caller in Trino's history, and it was the first field dropped.
+- OpenTelemetry: the span of a `tools/call` keeps the tool name the client sent printable and at most 64 characters, in its name and in `gen_ai.tool.name`, and `jsonrpc.request.id` as the audit keeps it.
+
 ## [0.10.3] - 2026-12-16
 
 ### Security

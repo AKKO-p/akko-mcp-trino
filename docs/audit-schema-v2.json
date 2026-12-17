@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/AKKO-p/akko-mcp-trino/blob/main/docs/audit-schema-v2.json",
   "title": "akko-mcp-trino audit line, version 2",
-  "description": "One line of the mcp.audit logger, as akko-mcp-trino 0.10.0 writes it: a tool call, a request refused before any tool ran, the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the tracestate or the baggage of a trace context, the token or a value read.",
+  "description": "One line of the mcp.audit logger, as akko-mcp-trino writes it since 0.10.0: a tool call, a request refused before any tool ran, the server's start or its stop. In MCP_LOG_FORMAT=json the log line adds level and logger, and its ts is the audit's. An extension may add fields of its own; none may hold the SQL text, the tracestate or the baggage of a trace context, the token or a value read. Since 0.11.0 every line names the server that wrote it (server), as akko-mcp-atlas does with the same version 2 of the format, so that a store that keeps both trails tells them apart (lines written by 0.10 lack it).",
   "type": "object",
   "required": [
     "ts",
@@ -10,7 +10,8 @@
     "audit_version",
     "instance",
     "seq",
-    "transport"
+    "transport",
+    "server"
   ],
   "properties": {
     "ts": {
@@ -198,6 +199,10 @@
         "sse"
       ]
     },
+    "server": {
+      "const": "akko-mcp-trino",
+      "description": "The server that wrote the line: akko-mcp-trino (akko-mcp-atlas writes its own name on the lines of the same format). Since 0.11.0."
+    },
     "line_cut": {
       "const": true
     },
@@ -267,6 +272,10 @@
         },
         "rate_limit_client": {
           "type": "integer"
+        },
+        "max_concurrent_calls_per_caller": {
+          "type": "integer",
+          "minimum": 0
         }
       }
     },
@@ -294,6 +303,10 @@
             "ca",
             "off"
           ]
+        },
+        "user": {
+          "type": "string",
+          "description": "TRINO_USER, the account the server authenticates to Trino with, in service and impersonation modes; empty otherwise. Since 0.11.0."
         }
       }
     },

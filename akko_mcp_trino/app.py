@@ -29,6 +29,7 @@ from .extensions import Admission, Extension
 from .http_limits import RequestBody, body_limit
 from .identity import set_current_bearer, set_current_principal
 from .middleware import MISSING_TOKEN, AuthIdentityMiddleware, protected_resource, refusal_reason
+from .tools import mark_audited
 from .transport_security import transport_security_for
 
 _HTTP_TRANSPORTS = ("sse", "streamable-http")
@@ -255,7 +256,9 @@ def _close_after(
 
 
 def _record_stdio_refusal(audit: Any, reason: str, user: Principal | None = None) -> None:
-    """The audit line of a refusal over stdio: a fresh request id, no address, status 0."""
+    """The audit line of a refusal over stdio: a fresh request id, no address, status 0. A
+    refused ``tools/call`` then needs no other line (`mark_audited`)."""
+    mark_audited()
     if audit is None:
         return
     audit.record(

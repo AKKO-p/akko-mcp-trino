@@ -1,5 +1,22 @@
 # Migrating
 
+## From 0.10.3 to the next release
+
+No setting changes. What a reader of the audit trail may notice:
+
+- **`server` on every line**, after `transport`, always `akko-mcp-trino`. The schema
+  (`docs/audit-schema-v2.json`) now requires it: validate the lines of 0.10 against the schema of
+  their release. A parser that keys the store on `instance` and `seq` may add `server`.
+- **New `refused` reasons.** `unknown_tool` and `invalid_arguments`: a `tools/call` the MCP SDK
+  answered itself, which left no line before. An alert on every `refused` line sees more of them,
+  most from agents that guess a tool or an argument.
+- **Longer `refused` lines for a tool call.** After `tool`: `protocol_version`, `rpc_id`,
+  `mcp_session`, `trace_id`, `parent_span_id`, `trace_origin`. The refusals at the door do not
+  change.
+- **`server_start`** has `limits.max_concurrent_calls_per_caller` and `trino.user`.
+- **`X-Trino-Client-Info`** past 1 KiB keeps `subject` and `request_id` and drops the declared
+  fields first.
+
 ## From 0.10.2 to 0.10.3
 
 Nothing changes: the same server, in images that carry the security updates of their base

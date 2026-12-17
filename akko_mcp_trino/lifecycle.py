@@ -6,8 +6,9 @@ process writes on ``mcp.audit``, around its calls:
 * ``server_start`` (``seq`` 0), as the server is ready to serve: the package's version and
   the commit the image was built from (``build``), the versions of Python, of the MCP SDK and
   of the Trino client, the transport, the identity mode, the door, the extensions, the tools
-  exposed, the limits, where Trino is, and ``config_sha256``, the SHA-256 of a canonical form
-  of the configuration;
+  exposed, the limits, where Trino is and under which account of its own (``trino.user``,
+  ``TRINO_USER`` in ``service`` and ``impersonation`` modes), and ``config_sha256``, the
+  SHA-256 of a canonical form of the configuration;
 * ``server_stop``, as it stops: why (``signal``, ``stdin_closed``, ``error``), after how long,
   how many tool calls it answered, and the ``seq`` of its last line before this one.
 
@@ -41,6 +42,7 @@ __all__ = [
     "SERVER_START",
     "SERVER_STOP",
     "build_commit",
+    "service_account",
     "config_digest",
     "start_fields",
     "stop_reason",
@@ -114,6 +116,17 @@ def _proxies(value: str) -> int:
         return 0
 
 
+def service_account(config: Config) -> str:
+    """The account the server authenticates to Trino with, ``TRINO_USER``: in ``service`` mode
+    every query runs as it, in ``impersonation`` it runs the queries as the caller; empty in
+    ``jwt`` mode, where Trino authenticates each caller's own token and the server has no
+    account of its own (and in any mode an extension adds, whose account the server cannot
+    know)."""
+    if config.trino_identity_mode in ("service", "impersonation"):
+        return config.trino_user
+    return ""
+
+
 def stop_reason(transport: str, exc: BaseException | None) -> str:
     """Why a server stopped, from how its serving ended: ``exc`` None is the end of stdin over
     stdio, a signal over HTTP (the transport returns once a signal shut it down); an
@@ -147,12 +160,14 @@ def start_fields(config: Config, tools: Iterable[str]) -> dict[str, Any]:
             "max_concurrent_calls": config.max_concurrent_calls,
             "rate_limit_caller": config.rate_limit_caller_per_minute,
             "rate_limit_client": config.rate_limit_client_per_minute,
+            "max_concurrent_calls_per_caller": config.max_concurrent_calls_per_caller,
         },
         "trino": {
             "address": f"{config.trino_host}:{config.trino_port}",
             "catalog": config.trino_catalog,
             "source": config.trino_source or config.server_name,
             "tls_verify": _tls_verify(config.trino_verify),
+            "user": service_account(config),
         },
         "otel": config.otel,
         "config_sha256": config_digest(config),

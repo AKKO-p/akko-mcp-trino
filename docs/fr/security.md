@@ -244,7 +244,8 @@ répartiteur), et ne laissez que lui atteindre le port MCP (`networkPolicy` dans
 Chaque appel de tool écrit une ligne d'audit, indexée par `X-Request-Id`, comme chaque requête
 refusée avant qu'un tool ne tourne : pas de token, un token refusé (avec la raison : expiré, autre
 audience, mauvaise signature…), un client ou un scope qu'une extension refuse, un hôte, un corps
-ou une session que le transport refuse. Chaque ligne dit quand (`ts`, UTC), depuis quelle adresse
+ou une session que le transport refuse, un appel que les limites du serveur refusent, un tool que
+le serveur n'expose pas ou des arguments que son tool ne prend pas. Chaque ligne dit quand (`ts`, UTC), depuis quelle adresse
 et, pour un appel, qui a appelé, sous quelle identité Trino a exécuté ses requêtes et avec quels
 identifiants de requête. Aucune ligne ne contient le token, un claim d'un token non
 vérifié, ni le texte SQL. Le serveur n'envoie de télémétrie à personne.

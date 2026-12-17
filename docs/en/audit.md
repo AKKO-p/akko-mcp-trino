@@ -38,8 +38,9 @@ the outcome, the duration, and how to find the call in the client's trace.
 | Which statement? | `sql_sha256`, the digest of the text Trino keeps | `query` | Trino's own plugin: `reqData` |
 | Which tables? | `tables`, those the statement names | the tables read, views resolved | `resource` of each decision |
 | With which outcome? | `ok`, `error` (a code), `rows`, `truncated` | `query_state`, `error_code` | `result`, `policy` |
-| Refused before any tool? | `event=refused`, `reason`, `status` | no | no |
-| Which configuration ran? | `server_start`: `version`, `build`, `config_sha256` | | `policy_version` |
+| Refused before any tool? | `event=refused`, `reason`, `status`; for a tool call, `tool`, `rpc_id` and `trace_id` too | no | no |
+| Which configuration ran? | `server_start`: `version`, `build`, `config_sha256`, `trino.user` (the server's own Trino account, if any) | | `policy_version` |
+| Which server wrote it? | `server` (`akko-mcp-trino`), on every line | `client_info.app` | no |
 | Is the trail complete? | `seq` without a gap for each `instance`, `server_stop.last_seq` | | |
 
 ## Joining a call to Trino and Ranger
@@ -80,7 +81,8 @@ jq -c --arg id "$REQUEST_ID" 'select(.request_id == $id)' audit.jsonl > call.jso
 jq '{ts, subject, client_id, trino_user, tool, ok, error, duration_ms, query_ids, sql_sha256, tables}' call.json
 ```
 
-A request refused before any tool has a line too, with its reason:
+A request refused before any tool has a line too, with its reason: at the door, by the server's
+limits, and for a tool call the server does not take (`unknown_tool`, `invalid_arguments`):
 
 ```bash
 jq -c 'select(.event == "refused") | {ts, request_id, reason, status, client_ip}' audit.jsonl
@@ -209,6 +211,7 @@ nothing of a line is lost.
 | `seq` | `event.sequence` | `metadata.sequence` | `seq` |
 | `instance` | `service.node.name` | `unmapped.instance` | `instance` |
 | `version` | `service.version` | `metadata.product.version`, `app.version` | `version` |
+| `server` | `service.name` | `metadata.product.name`, `api.service.name` | `server` |
 
 ### Vector
 

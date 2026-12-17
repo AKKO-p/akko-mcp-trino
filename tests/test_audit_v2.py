@@ -90,7 +90,7 @@ FIELDS_0_10 = [
     "truncated",
     "metadata_served",
 ]
-STAMP = ["audit_version", "instance", "seq", "transport"]
+STAMP = ["audit_version", "instance", "seq", "transport", "server"]
 # A made-up token, built from its parts so that a secret scanner does not take it for one.
 TOKEN = ".".join(("eyJhbGciOiJSUzI1NiJ9", "eyJzdWIiOiJjYW5hcnkifQ", "Y2FuYXJ5"))
 

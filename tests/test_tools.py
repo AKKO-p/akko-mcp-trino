@@ -454,9 +454,10 @@ def test_execute_query_records_who_called_which_tool_with_which_outcome():
         "alice_admin",
         True,
     )
-    stamped = {"audit_version", "instance", "seq", "transport", "line_cut"}
+    stamped = {"audit_version", "instance", "seq", "transport", "server", "line_cut"}
     cuts = {"query_ids_cut", "tables_cut", "metadata_served_cut", "truncated_reason"}
-    refusal = {"reason", "status", "extra_dropped"}
+    refusal = {"reason", "status", "extra_dropped", "repeated", "since", "client_ips"}
+    refusal |= {"client_ips_cut"}
     assert set(e.as_dict()) == CORE_FIELDS - stamped - cuts - refusal - LIFECYCLE_FIELDS
 
 

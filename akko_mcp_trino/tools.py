@@ -37,12 +37,14 @@ import decimal
 import functools
 import inspect
 import json
+import logging
 import math
 import re
 import threading
 import time
 import uuid
-from typing import Any, Callable, Optional, Sequence, Union
+from contextvars import ContextVar
+from typing import Any, Callable, Collection, Optional, Sequence, Union
 
 from mcp.types import ToolAnnotations
 
@@ -58,6 +60,7 @@ from .audit import (
     current_request_id,
     current_rpc,
     current_trace,
+    declared,
     error_code,
     note,
     reset_call,
@@ -208,8 +211,96 @@ def _error_of(out: Any) -> Optional[str]:
     return None
 
 
+_log = logging.getLogger(__name__)
+
 # The audit code of a call whose client stopped waiting for it.
 CANCELLED = "cancelled"
+
+# The reasons of a ``tools/call`` refused before any tool ran, which the SDK answers itself: a
+# tool the server does not expose, or a request its tool cannot take (arguments its signature
+# refuses, a call before the initialization).
+UNKNOWN_TOOL = "unknown_tool"
+INVALID_ARGUMENTS = "invalid_arguments"
+# The longest name of an unknown tool a line keeps: the client chose it.
+UNKNOWN_TOOL_CHARS = 64
+# While a ``tools/call`` is handled (`unrun_calls`), a list that gets an item once the request
+# has its audit line from elsewhere: the audited wrapper of its tool, or a guard that refused it.
+_audited: ContextVar[Optional[list[bool]]] = ContextVar("mcp_call_audited", default=None)
+
+
+def mark_audited() -> None:
+    """Say that the ``tools/call`` being handled has its audit line: `unrun_calls` then writes
+    none. The audited wrapper of every tool calls it; so does a guard that writes its own
+    refusal of the request."""
+    held = _audited.get()
+    if held is not None:
+        held.append(True)
+
+
+def unrun_calls(
+    audit: Any, metrics: Any = None, tools: Collection[str] = ()
+) -> Callable[[Any, Callable[[Any], Any]], Any]:
+    """The SDK middleware that writes the audit line of a ``tools/call`` no tool ran for: the
+    SDK refuses an unknown tool, or arguments the tool's signature does not take, before the
+    audited wrapper runs, and that call would leave no line. Its line is a ``refused`` one,
+    reason `UNKNOWN_TOOL` (a name not in ``tools``, the tools the server exposes, kept as the
+    client sent it, printable and bounded) or `INVALID_ARGUMENTS`, status 0, with the request's
+    fields as a refused call's line has them; ``metrics`` count it. A request whose client left
+    writes nothing here."""
+
+    async def watch(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
+        if getattr(ctx, "method", None) != "tools/call":
+            return await call_next(ctx)
+        held: list[bool] = []
+        token = _audited.set(held)
+        try:
+            out = await call_next(ctx)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            if not held:
+                _record_unrun(audit, metrics, tools, getattr(ctx, "params", None))
+            raise
+        finally:
+            _audited.reset(token)
+        if not held:
+            _record_unrun(audit, metrics, tools, getattr(ctx, "params", None))
+        return out
+
+    return watch
+
+
+def _record_unrun(audit: Any, metrics: Any, tools: Collection[str], params: Any) -> None:
+    """The ``refused`` line of a ``tools/call`` no tool ran for (see `unrun_calls`); a sink
+    that fails is said in the log and never changes the SDK's answer."""
+    name = params.get("name") if isinstance(params, dict) else None
+    reason = INVALID_ARGUMENTS if isinstance(name, str) and name in tools else UNKNOWN_TOOL
+    if metrics is not None:
+        metrics.refusals.labels(reason=reason).inc()
+    if audit is None:
+        return
+    principal = current_principal()
+    protocol_version, rpc_id = current_rpc()
+    trace_id, parent_span_id, trace_origin = current_trace()
+    event = RefusalEvent(
+        request_id=current_request_id() or uuid.uuid4().hex,
+        reason=reason,
+        status=0,
+        client_ip=current_client_ip(),
+        subject=principal.subject if principal else "",
+        client_id=principal.client_id if principal else "",
+        tool=declared(name, UNKNOWN_TOOL_CHARS) or "?",
+        protocol_version=protocol_version,
+        rpc_id=rpc_id,
+        mcp_session=current_mcp_session(),
+        trace_id=trace_id,
+        parent_span_id=parent_span_id,
+        trace_origin=trace_origin,
+    )
+    try:
+        audit.record(event)
+    except Exception as exc:  # noqa: BLE001 - the SDK's answer stands whatever the sink does
+        _log.error("the audit line of a refused tool call was not written: %s", type(exc).__name__)
 
 
 class _Call:
@@ -224,6 +315,7 @@ class _Call:
         self._max_names, self._identity_mode = max_names, identity_mode
 
     def __enter__(self) -> "_Call":
+        mark_audited()
         self._start = time.perf_counter()
         self._rid = None if current_request_id() else set_current_request_id(uuid.uuid4().hex)
         self.call, self._token = bind_call(self._tool, self._budget, self._max_names)
@@ -245,6 +337,12 @@ class _Call:
                 subject=principal.subject if principal else "",
                 client_id=principal.client_id if principal else "",
                 tool=self._tool,
+                protocol_version=protocol_version,
+                rpc_id=rpc_id,
+                mcp_session=current_mcp_session(),
+                trace_id=trace_id,
+                parent_span_id=parent_span_id,
+                trace_origin=trace_origin,
             )
         return AuditEvent(
             request_id=current_request_id() or "",
