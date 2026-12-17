@@ -11,7 +11,8 @@ message is Trino's, cut past `MAX_ERROR_CHARS` characters; the kind is what an a
 * the server's own refusals are ``invalid_argument``, ``read_only`` and ``time_budget``,
   ``busy`` when the server or a tool already runs as many calls as it may, and
   ``rate_limited`` when the caller or its application made more calls than the server's
-  rate allows (``retry_after_seconds`` says when one more passes): try again later;
+  rate allows: try again after ``retry_after_seconds``, which both carry (the time until one
+  more call passes for a rate limit, `BUSY_RETRY_SECONDS`, a short fixed pause, for ``busy``);
   ``audit_unavailable`` when ``MCP_AUDIT_REQUIRED=true`` and the audit cannot be written;
 * an engine that could not answer (internal error, connection lost) is ``unavailable``,
   which says nothing about the statement: it is neither valid nor invalid.
@@ -32,6 +33,14 @@ READ_ONLY = "read_only"
 TIME_BUDGET = "time_budget"
 BUSY = "busy"
 RATE_LIMITED = "rate_limited"
+# The field of a busy or rate_limited error that says when to call again, in whole seconds.
+RETRY_AFTER = "retry_after_seconds"
+# The pause a busy error asks for. When a slot frees is not known: it frees as a call in flight
+# ends, and most read calls end within a second or two, while the longest may run up to its
+# budget. A short fixed pause lets an agent back off without stalling; one derived from the budget
+# would make every agent wait far longer than a slot takes to free. Agents should add jitter and
+# back off further on a second refusal.
+BUSY_RETRY_SECONDS = 2
 AUDIT_UNAVAILABLE = "audit_unavailable"
 UNAVAILABLE = "unavailable"
 OTHER = "other"

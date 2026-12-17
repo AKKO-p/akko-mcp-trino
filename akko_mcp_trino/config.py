@@ -197,9 +197,12 @@ DEFAULT_REQUEST_BODY_SECONDS = 30.0
 # well above what one Trino coordinator serves at once for one source.
 DEFAULT_MAX_CONCURRENT_CALLS = 32
 MAX_MAX_CONCURRENT_CALLS = 1024
-# How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER); 0, the
-# default, sets no such limit: one caller may then take them all.
-DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER = 0
+# How many of them one caller may run at once (MCP_MAX_CONCURRENT_CALLS_PER_CALLER), so that one
+# agent that fans out its calls cannot take every slot of a pod: 4, as an agent answering a
+# question runs a few calls side by side. 0 sets no such limit (the default before 0.11.0). The
+# calls without a verified caller share one count: with the door off, or every user behind one
+# technical account, set 0 or a larger value.
+DEFAULT_MAX_CONCURRENT_CALLS_PER_CALLER = 4
 # The readiness probe: how long it waits for Trino (under the 5 s the chart gives /ready), and
 # how long its answer is kept, so that frequent probes do not each reach Trino.
 DEFAULT_READY_TIMEOUT_SECONDS = 3.0

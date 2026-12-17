@@ -1,9 +1,18 @@
 """What an error means for an agent: the kind that says what to do about it."""
 
+import json
+
 import pytest
 
 from akko_mcp_trino.audit import CallTimeout
-from akko_mcp_trino.errors import ERROR_KINDS, explain_error, metadata_view_error
+from akko_mcp_trino.errors import (
+    BUSY,
+    BUSY_RETRY_SECONDS,
+    ERROR_KINDS,
+    explain_error,
+    metadata_view_error,
+)
+from akko_mcp_trino.tools import refusal_reply
 
 
 class FakeTrinoError(Exception):
@@ -128,3 +137,15 @@ def test_any_other_error_on_a_metadata_view_is_explained_as_usual():
         CallTimeout("budget"),
     ):
         assert metadata_view_error(exc) == explain_error(exc)
+
+
+def test_a_busy_refusal_of_a_tool_says_when_to_call_again():
+    # A statement of the same caller still being checked (parse_busy) is refused busy, with the
+    # same retry_after_seconds as the gate's busy; the other refusals carry none.
+    busy = json.loads(refusal_reply("parse_busy", "still checked", kind=BUSY))
+    assert busy == {
+        "error": "still checked",
+        "kind": "busy",
+        "retry_after_seconds": BUSY_RETRY_SECONDS,
+    }
+    assert "retry_after_seconds" not in json.loads(refusal_reply("sql_too_long", "too long"))

@@ -100,6 +100,8 @@ def test_readme_states_the_safe_defaults_the_code_has(monkeypatch, language):
         "MCP_AUTH_REQUIRED",
         "TRINO_QUERY_TIMEOUT_SECONDS",
         "MCP_CALL_TIMEOUT_SECONDS",
+        "MCP_MAX_CONCURRENT_CALLS",
+        "MCP_MAX_CONCURRENT_CALLS_PER_CALLER",
     ):
         monkeypatch.delenv(name, raising=False)
     cfg = Config.from_env()
@@ -114,6 +116,9 @@ def test_readme_states_the_safe_defaults_the_code_has(monkeypatch, language):
     assert cfg.auth_required is True and rows["MCP_AUTH_REQUIRED"] == "true"
     assert cfg.query_timeout_seconds == float(rows["TRINO_QUERY_TIMEOUT_SECONDS"]) == 60
     assert cfg.call_timeout_seconds == float(rows["MCP_CALL_TIMEOUT_SECONDS"]) == 120
+    assert cfg.max_concurrent_calls == int(rows["MCP_MAX_CONCURRENT_CALLS"]) == 32
+    per_caller = rows["MCP_MAX_CONCURRENT_CALLS_PER_CALLER"]
+    assert cfg.max_concurrent_calls_per_caller == int(per_caller) == 4
 
 
 def test_migration_guide_and_changelog_name_every_breaking_default():
@@ -127,6 +132,7 @@ def test_migration_guide_and_changelog_name_every_breaking_default():
         "TRINO_QUERY_TIMEOUT_SECONDS",
         "MCP_CALL_TIMEOUT_SECONDS",
         "TRINO_TOKEN_EXCHANGE_AUDIENCE",
+        "MCP_MAX_CONCURRENT_CALLS_PER_CALLER",
     ):
         assert name in guide and name in changelog, name
 
@@ -372,3 +378,45 @@ def test_the_contributor_guide_exists_in_both_languages_section_for_section():
     readme_fr = (ROOT / "README.fr.md").read_text(encoding="utf-8")
     assert "# Dépendances et verrous" not in readme_fr
     assert "/CONTRIBUTING.fr.md)" in readme_fr and "/CONTRIBUTING.md)" not in readme_fr
+
+
+# The limits of the gate: the chart value, its variable, and the server's default.
+CALL_LIMITS = {
+    "maxConcurrentCalls": ("MCP_MAX_CONCURRENT_CALLS", "max_concurrent_calls"),
+    "maxConcurrentCallsPerCaller": (
+        "MCP_MAX_CONCURRENT_CALLS_PER_CALLER",
+        "max_concurrent_calls_per_caller",
+    ),
+    "rateLimitCallerPerMinute": (
+        "MCP_RATE_LIMIT_CALLER_PER_MINUTE",
+        "rate_limit_caller_per_minute",
+    ),
+    "rateLimitCallerBurst": ("MCP_RATE_LIMIT_CALLER_BURST", "rate_limit_caller_burst"),
+    "rateLimitClientPerMinute": (
+        "MCP_RATE_LIMIT_CLIENT_PER_MINUTE",
+        "rate_limit_client_per_minute",
+    ),
+    "rateLimitClientBurst": ("MCP_RATE_LIMIT_CLIENT_BURST", "rate_limit_client_burst"),
+    "profileMaxConcurrent": ("MCP_PROFILE_MAX_CONCURRENT", "profile_max_concurrent"),
+}
+
+
+def test_the_chart_documents_each_call_limit_and_production_sets_it(monkeypatch):
+    """Each call limit is a row of the chart README's Call limits table, with its variable and
+    the server's default, and the production example sets it, at that default."""
+    chart = ROOT / "charts" / "akko-mcp-trino"
+    readme = (chart / "README.md").read_text(encoding="utf-8")
+    section = readme.split("## Call limits", 1)[1].split("\n## ", 1)[0]
+    production = (chart / "ci" / "production-values.yaml").read_text(encoding="utf-8")
+    block = production.split("\nlimits:\n", 1)[1]
+    set_in_production = dict(re.findall(r"^  (\w+): (\S+)$", block, re.M))
+    for name, _ in CALL_LIMITS.values():
+        monkeypatch.delenv(name, raising=False)
+    cfg = Config.from_env()
+    for value, (variable, field) in CALL_LIMITS.items():
+        row = next(line for line in section.splitlines() if f"`limits.{value}`" in line)
+        default = getattr(cfg, field)
+        assert f"`{variable}`" in row and f"`{default}`" in row, value
+        assert set_in_production[value] == str(default), value
+    assert "per pod" in section.lower()
+    assert "security.md#a-limit-for-the-whole-service-in-the-gateway" in section
