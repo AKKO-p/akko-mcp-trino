@@ -171,7 +171,7 @@ def test_a_coroutine_plugin_tool_stays_a_coroutine_and_is_audited(monkeypatch):
     mcp, _, _, audit = _server(monkeypatch, [registrar])
     assert inspect.iscoroutinefunction(mcp.tools["slow"].awaitable)
     out = _as("alice_analyst", mcp.tools["slow"])
-    assert out == {"error": "late"}
+    assert out.is_error and json.loads(out) == {"error": "late"}
     e = audit.events[-1]
     assert (e.tool, e.call.rows, e.ok, e.error, e.subject) == (
         "slow",

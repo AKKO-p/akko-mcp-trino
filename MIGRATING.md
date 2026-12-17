@@ -2,8 +2,8 @@
 
 ## From 0.10.3 to the next release
 
-One default changes, the limit of calls one caller runs at once, and one rule, where the
-request id comes from.
+One default changes, the limit of calls one caller runs at once, one rule, where the request id
+comes from, and the flag every tool error carries.
 
 - **Four calls at once per caller, by default.** `MCP_MAX_CONCURRENT_CALLS_PER_CALLER` now
   defaults to `4` (it was `0`, no limit): past four calls running at once on one pod, a caller is
@@ -16,6 +16,16 @@ request id comes from.
 - **`retry_after_seconds` on `busy`.** A `busy` error now carries `retry_after_seconds` (`2`), as
   `rate_limited` does. A client that read the field only for `rate_limited` is not affected; a
   client with a closed schema of the error must accept it.
+- **`isError: true` on every tool error.** Every error a tool answers now comes back as an MCP
+  tool error, as the MCP specification asks of a tool execution error: an error Trino answered,
+  an argument the server refused, a call past its budget, for built-in and plugin tools alike.
+  Before, only the refusals of the gate (`busy`, `rate_limited`, `audit_unavailable`) carried
+  it. The text is the same JSON, `{"error", "kind", …}`, with the same kinds. A client that reads
+  that JSON without looking at `isError` is not affected. A client that took `isError: true` to
+  mean "the server refused the call before running it" must read `kind`: `busy`,
+  `rate_limited` and `audit_unavailable` are those refusals, every other kind is an error of the
+  call itself. A plugin tool that declares an output schema no longer sends `structuredContent`
+  with an error; MCP clients do not check an error against that schema.
 - **`X-Request-Id` is read from a trusted proxy only**, as `traceparent` already was. A gateway
   that sets it must be listed in `MCP_TRUSTED_PROXIES` (chart: `server.trustedProxies`), or the
   server makes its own id, echoed on the response as before. Behind a gateway that is not

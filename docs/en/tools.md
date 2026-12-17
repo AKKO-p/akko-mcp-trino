@@ -418,7 +418,8 @@ remove the limit; the query then runs as long as Trino's own `query.max-executio
 
 ## Errors
 
-Errors come back to the agent as `{"error": "...", "kind": "..."}`. `error` is Trino's
+Every error comes back to the agent as an MCP tool error: the result has `isError: true`, and its
+text is `{"error": "...", "kind": "..."}`. `error` is Trino's
 message, cut past 8000 characters. A permission refusal from Trino is an ordinary error, not a crash. `kind` says what to do
 about it, and `identifier` names the column, table, schema or catalog when Trino names the one it
 could not resolve.
@@ -436,9 +437,16 @@ could not resolve.
 | `unavailable` | Trino could not answer (internal error, lost connection), or the worker that checked the statement failed; this says nothing about whether the statement is valid, so try again later |
 | `other` | any other error |
 
+`isError: true` is set on every error of every tool, a built-in one or one a plugin adds: an
+error Trino answered, an argument the server refused, a call past its time budget, and a call the
+server refused before its tool ran. The MCP specification asks it of a tool execution error
+("reported in tool results with `isError: true`", [Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling)).
+The text is the same JSON as without the flag. An error carries no `structuredContent`, even
+from a tool that declares an output schema: MCP clients do not check an error against that
+schema. `isError` says that the call failed, not where: read `kind`.
+
 The server's own refusals of a call, `busy` past `MCP_MAX_CONCURRENT_CALLS` or
-`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` and `rate_limited`, come back as an MCP tool error
-(`isError: true`) whose text is the same JSON, with a `hint`; the tool did not run. Every `busy`
+`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` and `rate_limited`, add a `hint`; the tool did not run. Every `busy`
 and `rate_limited` error carries `retry_after_seconds`, a whole number of seconds: for
 `rate_limited`, the time until one more call passes; for `busy`, `2`, since the server cannot
 know when a slot frees. An agent should wait at least that long, and add some jitter, before it

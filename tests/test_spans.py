@@ -123,7 +123,9 @@ def _served(otel: str):
         server.should_exit = True
 
 
-def _call(url: str, sql: str) -> str:
+def _call(url: str, sql: str, reply: bool = False):
+    """The text of the reply to an ``execute_query`` of ``sql``; the reply itself with
+    ``reply``."""
     from mcp import ClientSession
     from mcp.client.streamable_http import streamable_http_client
     from mcp.shared._httpx_utils import create_mcp_http_client
@@ -134,8 +136,8 @@ def _call(url: str, sql: str) -> str:
             async with ClientSession(read, write) as s:
                 await s.initialize()
                 await s.list_tools()
-                reply = await s.call_tool("execute_query", {"sql": sql})
-                return reply.content[0].text
+                answer = await s.call_tool("execute_query", {"sql": sql})
+                return answer if reply else answer.content[0].text
 
     return anyio.run(go)
 
@@ -319,7 +321,8 @@ def test_on_a_refused_query_names_its_error_and_never_its_message(platform_sdk, 
     sent: dict = {}
     monkeypatch.setattr(tc.trino.dbapi, "connect", _connect(sent, fail=True))
     with _served("on") as (url, audit, _):
-        _call(url, "SELECT name FROM tpch.sf1.region")
+        answer = _call(url, "SELECT name FROM tpch.sf1.region", reply=True)
+    assert answer.is_error is True, "Trino's refusal is an MCP tool error"
     finished = ours.get_finished_spans()
     call = next(s for s in finished if s.name == "tools/call execute_query")
     query = next(s for s in finished if s.kind == SpanKind.CLIENT)

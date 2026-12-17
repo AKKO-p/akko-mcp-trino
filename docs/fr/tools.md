@@ -439,7 +439,8 @@ alors ce que permet le `query.max-execution-time` de Trino. `--check` affiche le
 
 ## Les erreurs
 
-Une erreur revient à l'agent sous la forme `{"error": "...", "kind": "..."}`. `error` est le
+Toute erreur revient à l'agent comme une erreur de tool MCP : le résultat porte `isError: true`,
+et son texte est `{"error": "...", "kind": "..."}`. `error` est le
 message de Trino, coupé au-delà de 8000 caractères. Un refus de droit de Trino est une erreur
 ordinaire, pas un plantage. `kind` dit quoi en faire, et `identifier` nomme la colonne, la table, le schéma ou le catalog que
 Trino n'a pas su résoudre, quand Trino le nomme.
@@ -457,9 +458,18 @@ Trino n'a pas su résoudre, quand Trino le nomme.
 | `unavailable` | Trino n'a pas pu répondre (erreur interne, connexion perdue), ou le processus qui contrôlait l'instruction a échoué : cela ne dit rien de la validité de l'instruction, réessayer plus tard |
 | `other` | toute autre erreur |
 
+`isError: true` est posé sur toute erreur de tout tool, intégré ou ajouté par un plugin : une
+erreur répondue par Trino, un argument refusé par le serveur, un appel au-delà de son budget de
+temps, et un appel refusé par le serveur avant que son tool ne s'exécute. La spécification MCP le
+demande pour une erreur d'exécution d'un tool (« reported in tool results with `isError: true` »,
+[Error Handling](https://modelcontextprotocol.io/specification/2026-07-28/server/tools#error-handling)). Le texte est le même JSON que sans le
+drapeau. Une erreur ne porte pas de `structuredContent`, même venant d'un tool qui déclare un
+schéma de sortie : les clients MCP ne contrôlent pas une erreur contre ce schéma. `isError` dit
+que l'appel a échoué, pas où : lire `kind`.
+
 Les refus d'un appel par le serveur lui-même, `busy` au-delà de `MCP_MAX_CONCURRENT_CALLS` ou de
-`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` et `rate_limited`, reviennent comme une erreur de tool MCP
-(`isError: true`) dont le texte est le même JSON, avec un `hint` ; le tool ne s'est pas exécuté.
+`MCP_MAX_CONCURRENT_CALLS_PER_CALLER` et `rate_limited`, ajoutent un `hint` ; le tool ne s'est pas
+exécuté.
 Toute erreur `busy` ou `rate_limited` porte `retry_after_seconds`, un nombre entier de secondes :
 pour `rate_limited`, le temps avant qu'un appel de plus passe ; pour `busy`, `2`, puisque le
 serveur ne peut pas savoir quand une place se libère. Un agent attend au moins ce temps, avec un

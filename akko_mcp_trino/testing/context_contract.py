@@ -38,11 +38,12 @@ import traceback
 from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, fields, replace
-from typing import Any
+from typing import Any, cast
 from urllib.parse import quote, quote_plus
 
 import httpx
 import pytest
+from mcp.types import CallToolResult, TextContent
 
 from ..config import Config
 from ..context.chain import ContextChain, ContextSettings
@@ -1110,7 +1111,8 @@ class GateHarness:
 
 @dataclass
 class _Answer:
-    """One tool call of a gate run: the reply, the audit line and the statements it sent."""
+    """One tool call of a gate run: the reply (its text, and whether it is an MCP tool
+    error), the audit line and the statements it sent."""
 
     user: str
     tool: str
@@ -1118,6 +1120,7 @@ class _Answer:
     text: str
     line: Mapping[str, Any]
     statements: list
+    is_error: bool = False
 
     @property
     def reply(self) -> dict:
@@ -1165,7 +1168,7 @@ class _Server:
             # A tool is a coroutine function (0.9.0): awaited as the SDK awaits it, in a copy
             # of this context, where the caller is bound.
             answer: Any = self.tools[tool](**args)
-            text = asyncio.run(answer) if inspect.iscoroutine(answer) else answer
+            out = asyncio.run(answer) if inspect.iscoroutine(answer) else answer
         finally:
             reset_current_request_id(request)
             reset_current_bearer(bearer)
@@ -1176,7 +1179,10 @@ class _Server:
             "tables": list(event.call.tables),
             "metadata_served": list(event.call.metadata_served),
         }
-        return _Answer(user, tool, dict(args), text, line, self.fake.statements[first:])
+        # An error is an MCP tool error (isError), whose only text is the JSON of the error.
+        is_error = isinstance(out, CallToolResult) and out.is_error is True
+        text = cast(TextContent, out.content[0]).text if isinstance(out, CallToolResult) else out
+        return _Answer(user, tool, dict(args), text, line, self.fake.statements[first:], is_error)
 
     def metrics_text(self) -> str:
         return self.metrics.render()[0].decode("utf-8")
@@ -1693,9 +1699,9 @@ class GateContract:
     ) -> None:
         """``describe_table`` of a table Trino hides from the caller and of one that does
         not exist get the same from the core, though the catalogue describes only the first:
-        the same keys, kinds and statuses besides Trino's own error, the same audit line
-        besides its error code, and the same statements. Trino may answer the hidden one as
-        missing or refuse it; both are run."""
+        the same keys, kinds, statuses and ``isError`` besides Trino's own error, the same
+        audit line besides its error code, and the same statements. Trino may answer the
+        hidden one as missing or refuse it; both are run."""
         found, _ = self._catalogue(gate)
         everything = _trino_columns(found)
         seen = _rights(_HIDDEN_TABLE, gate, everything)
@@ -1711,7 +1717,8 @@ class GateContract:
                 for k, v in answer.line.items()
                 if k not in ("request_id", "duration_ms", "error")
             }
-            return _shape(reply), line["ok"], line["metadata_served"], _shape(line)
+            shape = _shape(reply), line["ok"], line["metadata_served"], _shape(line)
+            return (*shape, answer.is_error)
 
         for mode in _MODES:
             for behaviour in _BEHAVIOURS:
@@ -1725,8 +1732,8 @@ class GateContract:
                 hidden, missing = answers
                 _require(
                     added(hidden) == added(missing) and statements(hidden) == statements(missing),
-                    "a hidden and a missing table must answer the same keys, kinds and "
-                    "statuses, the same audit line and the same statements "
+                    "a hidden and a missing table must answer the same keys, kinds, "
+                    "statuses and isError, the same audit line and the same statements "
                     f"({mode}, {behaviour})",
                 )
 
