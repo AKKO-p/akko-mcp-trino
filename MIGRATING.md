@@ -1,6 +1,6 @@
 # Migrating
 
-## From 0.10.3 to the next release
+## From 0.10.3 to 0.11.0
 
 One default changes, the limit of calls one caller runs at once, one rule, where the request id
 comes from, and the flag every tool error carries.
