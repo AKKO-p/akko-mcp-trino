@@ -124,7 +124,19 @@ called.
 ## Network, high availability and errors
 
 The client reads nothing from the environment (no implicit proxy), sends `X-XSRF-HEADER` and
-a `User-Agent` of its own, and keeps the `ATLASSESSIONID` session cookie.
+a `User-Agent` of its own, and keeps the session cookies it is given (Atlas's `ATLASSESSIONID`,
+and a Knox gateway's own), so that a session is not opened again on every call.
+
+**A session never outlives its credential.** A Knox gateway lets a request with its session
+cookie through without checking the password or the token again, for as long as the session
+lives. The provider keeps its cookies by credential: when the password or the Knox token read
+from its file (`ATLAS_PASSWORD_FILE`, `ATLAS_KNOX_TOKEN_FILE`) differs from the one a session was
+opened with, when the keytab file changes, or on `SIGHUP`, the next request goes without the old
+cookies, with the new credential. A cookie set by an answer to a request sent under the old
+credential is never sent. A file written again with the same secret keeps the session. So a
+rotated or revoked credential takes effect on the next call, without a restart: rotate the
+secret's file, or send `SIGHUP` when the account was changed in the directory and its file was
+not.
 
 | Atlas answers | The provider |
 |---|---|
@@ -133,7 +145,7 @@ a `User-Agent` of its own, and keeps the `ATLASSESSIONID` session cookie.
 | another transport error (a connection closed under the call, a proxy error), a compressed body that cannot be decoded, stops before its end or holds anything after it (a second gzip member, other bytes), or a 5xx (its body unread) | tries the next address of `ATLAS_URL`, then is unavailable; the next calls start where they did |
 | a redirect to an address of `ATLAS_URL` (the passive server of Atlas HA) | follows it, and starts the next calls at that address |
 | a redirect anywhere else (a Knox login on another host) | is refused at once, no other address tried, so no loop of attempts locks the account |
-| 401, or a 403 other than below | is refused at once; the session cookie is dropped |
+| 401, or a 403 other than below | is refused at once; the session cookies are dropped |
 | 403 with `ATLAS-403-00-001` (Atlas refuses the account some of the objects asked) | serves nothing of that read (the whole batch of tables, or that term), stays open, and logs `atlas refused some objects to the account; an account with no read grant serves nothing` once for the call; the tables of that batch get the status `not_found`, on purpose, the same as a table Atlas does not hold, so that an agent cannot tell a refused object from an absent one |
 | a 200 that is not JSON (a Knox login page), JSON that cannot be read, another status | is unavailable |
 | a body in a content coding other than none, `identity`, `gzip` or `deflate`, or in more than one (the client asks for `Accept-Encoding: gzip, deflate`) | reads none of it, and is unavailable for that call alone, as below; logs `atlas answered in a content coding other than gzip or deflate` once for the call |

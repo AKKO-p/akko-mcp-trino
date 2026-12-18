@@ -3,8 +3,19 @@
 The client never reads the environment (``trust_env=False``: no implicit proxy, no netrc),
 goes through ``ATLAS_PROXY`` only when it is set, and checks certificates against
 ``ATLAS_CA_BUNDLE`` when it is set. It sends ``X-XSRF-HEADER`` and a library
-``User-Agent`` (Atlas's CSRF filter aims at browsers), and keeps the ``ATLASSESSIONID``
-cookie so that a session is not opened again on every call.
+``User-Agent`` (Atlas's CSRF filter aims at browsers), and keeps the session cookies it is
+given (Atlas's ``ATLASSESSIONID``, a Knox gateway's own) so that a session is not opened
+again on every call.
+
+A session belongs to the credential it was opened with. A Knox gateway lets a request with
+its session cookie through without checking the password or the token again, so a cookie
+kept after a change would serve a credential that was revoked. The cookies are kept by
+credential: the password or the Knox token as read from its file on each request, or the
+keytab's file with Kerberos, and the server's ``SIGHUP`` (``forget_sessions``, from the
+provider's ``reset``). When the credential is no longer the one a session was opened with,
+the next request goes without its cookies, with the new credential, and the cookies an
+answer to a request sent under the old one sets are never sent. A file written again with
+the same secret keeps the session. A refusal drops the session too.
 
 What an answer means:
 
@@ -50,6 +61,8 @@ secret.
 """
 
 import asyncio
+import hashlib
+import itertools
 import json
 import logging
 import time
@@ -58,6 +71,7 @@ from collections.abc import Generator, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import Enum
+from http.cookiejar import Cookie, CookieJar
 from importlib.metadata import version
 from types import MappingProxyType
 from typing import Any
@@ -65,7 +79,7 @@ from typing import Any
 import httpx
 from akko_mcp_trino.context import ProviderAnswerTooLarge, ProviderRefused, ProviderUnavailable
 
-from .settings import BASIC, KERBEROS, KNOX, AtlasSettings
+from .settings import BASIC, KERBEROS, AtlasSettings
 from .spnego import NegotiationError, SpnegoAuth
 
 log = logging.getLogger(__name__)
@@ -197,23 +211,38 @@ _WAITING: ContextVar[tuple[Watch, object] | None] = ContextVar("atlas_waiting", 
 
 
 class _BearerAuth(httpx.Auth):
-    """A Knox token, read again on each request so that a rotated file is followed."""
+    """A Knox token, as read for this request: a rotated file is followed on the next one."""
 
-    def __init__(self, settings: AtlasSettings) -> None:
-        self._settings = settings
+    def __init__(self, token: str) -> None:
+        self._token = token
 
     def auth_flow(self, request: httpx.Request) -> Generator[httpx.Request, httpx.Response, None]:
-        request.headers["Authorization"] = f"Bearer {self._settings.secret()}"
+        request.headers["Authorization"] = f"Bearer {self._token}"
         yield request
 
 
-def _auth(settings: AtlasSettings) -> httpx.Auth | None:
-    """Basic or Knox, sent with the request; Kerberos is negotiated by the client itself."""
+class _NoCookies(CookieJar):
+    """The jar of the HTTP client, which keeps nothing: the client keeps its sessions by
+    credential itself (see ``_credential`` and ``AtlasClient._session``)."""
+
+    def set_cookie(self, cookie: Cookie) -> None:  # noqa: D102 - CookieJar's contract
+        return None
+
+    def extract_cookies(self, response: Any, request: Any) -> None:  # noqa: D102
+        return None
+
+
+def _credential(settings: AtlasSettings) -> tuple[httpx.Auth | None, str | bytes]:
+    """Basic or Knox, sent with the request, and what names the credential: a digest of the
+    password or the token as read now, never the secret itself; with Kerberos, negotiated by
+    the client itself, the keytab's stamp."""
+    if settings.auth == KERBEROS:
+        return None, settings.credentials_stamp()
+    secret = settings.secret()
+    digest = hashlib.sha256(secret.encode()).digest()
     if settings.auth == BASIC:
-        return httpx.BasicAuth(settings.user, settings.secret())
-    if settings.auth == KNOX:
-        return _BearerAuth(settings)
-    return None
+        return httpx.BasicAuth(settings.user, secret), digest
+    return _BearerAuth(secret), digest
 
 
 def client_options(settings: AtlasSettings) -> dict[str, Any]:
@@ -226,6 +255,7 @@ def client_options(settings: AtlasSettings) -> dict[str, Any]:
             settings.timeout_seconds, connect=settings.connect_timeout_seconds
         ),
         "follow_redirects": False,
+        "cookies": _NoCookies(),
         "headers": {
             "X-XSRF-HEADER": "",
             "User-Agent": USER_AGENT,
@@ -266,6 +296,14 @@ class AtlasClient:
         self._said: set[int] = set()
         # The monotonic time of the last HTTP answer from each address.
         self._answered: dict[int, float] = {}
+        # The session cookies, and the credential they were given under: the generation of
+        # ``forget_sessions`` and what names the secret. Only ``forget_sessions`` writes
+        # ``_generation``, from a counter: no two calls give the same value, and the signal
+        # handler takes no lock.
+        self._forgets = itertools.count(1)
+        self._generation = 0
+        self._cookies = httpx.Cookies()
+        self._held: tuple[int, str | bytes] | None = None
         self._kerberos = (
             SpnegoAuth(
                 settings.principal,
@@ -315,6 +353,21 @@ class AtlasClient:
             self._first = self._index(response.url, index)
             return self._read(response, body, missing)
         raise self._unavailable("no address of ATLAS_URL answered")
+
+    def forget_sessions(self) -> None:
+        """Send no session cookie kept so far, nor one set by an answer still under way: the
+        next request opens a new session. Called from the server's signal handler, it never
+        waits."""
+        self._generation = next(self._forgets)
+
+    def _session(self, name: str | bytes) -> httpx.Cookies:
+        """The cookies of the credential ``name`` names, under the current generation: a new,
+        empty jar when the credential is no longer the one the kept cookies were given
+        under."""
+        key = (self._generation, name)
+        if key != self._held:
+            self._cookies, self._held = httpx.Cookies(), key
+        return self._cookies
 
     @contextmanager
     def watch(self) -> Iterator[Watch]:
@@ -371,7 +424,7 @@ class AtlasClient:
                 # The same credentials fail on every address: none is tried.
                 if failed.unreachable:
                     raise self._unavailable("the kerberos KDC could not be reached") from None
-                self._http.cookies.clear()
+                self.forget_sessions()
                 raise ProviderRefused("the kerberos negotiation was refused") from None
             self._said.discard(at)
             self._answered[at] = time.monotonic()
@@ -416,13 +469,18 @@ class AtlasClient:
         """Send the request, and with Kerberos answer a ``Negotiate`` challenge: the challenge
         is closed unread, and the request is sent again with a token. The body of the answer
         is read only when ``_read`` looks at it (see ``_body``); any other is closed unread."""
+        auth, name = _credential(self._settings)
+        cookies = self._session(name)
         request = self._http.build_request("GET", url, params=params)
-        auth = _auth(self._settings)
+        cookies.set_cookie_header(request)
         response = await self._http.send(request, auth=auth, stream=True)
         if self._kerberos is not None and self._kerberos.challenged(response):
             await response.aclose()
             request = await self._kerberos.answer(request)
             response = await self._http.send(request, auth=None, stream=True)
+        # Into the jar of the credential the request was sent with: once that credential is
+        # no longer in use, the next request takes a new jar, and this one is never sent.
+        cookies.extract_cookies(response)
         try:
             body = bytearray()
             if response.status_code in _READ_BODY:
@@ -516,7 +574,7 @@ class AtlasClient:
             return Missing.FORBIDDEN
         if status in _REFUSED:
             # A new session is opened on the next call, under the secret read then.
-            self._http.cookies.clear()
+            self.forget_sessions()
             raise ProviderRefused(f"atlas answered {status}")
         if status != 200 and (found := missing.get((status, _error_code(response, body)))):
             return found

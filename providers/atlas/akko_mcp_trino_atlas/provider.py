@@ -361,10 +361,12 @@ class AtlasProvider:
         return self.settings.credentials_stamp()
 
     def reset(self) -> None:
-        """Forget the entity types Atlas said do not exist; the server calls it on SIGHUP,
-        from its signal handler. It only stores a new generation, so it never waits, and
-        a type found absent by a read already under way is forgotten too."""
+        """Forget the entity types Atlas said do not exist, and the session: the server calls
+        it on SIGHUP, from its signal handler. It only stores new generations, so it never
+        waits, and a type found absent, or a session opened, by a read already under way is
+        forgotten too."""
         self._generation = next(self._resets)
+        self._client.forget_sessions()
 
     # -- reading
 
