@@ -126,7 +126,19 @@ le fournisseur se dit indisponible pour l'appel et n'en rend aucune partie.
 ## Réseau, haute disponibilité et erreurs
 
 Le client ne lit rien dans l'environnement (pas de proxy implicite), envoie `X-XSRF-HEADER` et
-un `User-Agent` à lui, et garde le cookie de session `ATLASSESSIONID`.
+un `User-Agent` à lui, et garde les cookies de session qu'on lui donne (`ATLASSESSIONID`
+d'Atlas, et celui d'une passerelle Knox), pour ne pas rouvrir une session à chaque appel.
+
+**Une session ne survit jamais à son identifiant.** Une passerelle Knox laisse passer une
+requête qui porte son cookie de session sans revérifier le mot de passe ni le jeton, tant que la
+session vit. Le fournisseur range ses cookies par identifiant : quand le mot de passe ou le jeton
+Knox lu dans son fichier (`ATLAS_PASSWORD_FILE`, `ATLAS_KNOX_TOKEN_FILE`) n'est plus celui avec
+lequel la session a été ouverte, quand le fichier du keytab change, ou sur `SIGHUP`, la requête
+suivante part sans les anciens cookies, avec le nouvel identifiant. Un cookie posé par la réponse
+à une requête envoyée avec l'ancien identifiant n'est jamais renvoyé. Un fichier réécrit avec le
+même secret garde la session. Un identifiant changé ou révoqué prend donc effet à l'appel
+suivant, sans redémarrage : changez le fichier du secret, ou envoyez `SIGHUP` quand le compte a
+changé dans l'annuaire sans que son fichier change.
 
 | Atlas répond | Le fournisseur |
 |---|---|
@@ -135,7 +147,7 @@ un `User-Agent` à lui, et garde le cookie de session `ATLASSESSIONID`.
 | une autre erreur de transport (une connexion fermée sous l'appel, une erreur du proxy), un corps compressé qui ne se décode pas, s'arrête avant sa fin ou contient quoi que ce soit après elle (un second membre gzip, d'autres octets), ou un 5xx (son corps non lu) | essaie l'adresse suivante d'`ATLAS_URL`, puis se dit indisponible ; les appels suivants commencent là où ils commençaient |
 | une redirection vers une adresse d'`ATLAS_URL` (le serveur passif d'Atlas HA) | la suit, et commence par cette adresse aux appels suivants |
 | une redirection ailleurs (une connexion Knox sur un autre hôte) | se dit refusé tout de suite, sans essayer d'autre adresse, pour qu'aucune boucle d'essais ne verrouille le compte |
-| 401, ou un 403 autre que celui d'en dessous | se dit refusé tout de suite ; le cookie de session est oublié |
+| 401, ou un 403 autre que celui d'en dessous | se dit refusé tout de suite ; les cookies de session sont oubliés |
 | 403 avec `ATLAS-403-00-001` (Atlas refuse au compte une partie des objets demandés) | ne sert rien de cette lecture (tout le lot de tables, ou ce terme), reste ouvert, et écrit une fois pour l'appel `atlas refused some objects to the account; an account with no read grant serves nothing` ; les tables de ce lot reçoivent le statut `not_found`, exprès, le même qu'une table qu'Atlas ne connaît pas, pour qu'un agent ne puisse pas distinguer un objet refusé d'un objet absent |
 | un 200 qui n'est pas du JSON (une page de connexion Knox), un JSON illisible, un autre statut | se dit indisponible |
 | un corps dans un codage de contenu autre qu'aucun, `identity`, `gzip` ou `deflate`, ou dans plusieurs (le client demande `Accept-Encoding: gzip, deflate`) | n'en lit rien, et se dit indisponible pour cet appel seul, comme ci-dessous ; écrit une fois pour l'appel `atlas answered in a content coding other than gzip or deflate` |

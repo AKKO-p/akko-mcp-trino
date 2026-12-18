@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Security
+- Atlas provider: a rotated or revoked credential takes effect on the next call. Behind a Knox gateway, the gateway's session cookie let requests through after the password or the Knox token was changed, until the session expired or the pod restarted. The provider now keeps its session cookies by credential: a new password or token in its file (`ATLAS_PASSWORD_FILE`, `ATLAS_KNOX_TOKEN_FILE`), a changed keytab, or `SIGHUP` drops the cookies opened with the old one, those set by an answer still under way included. A file written again with the same secret keeps the session.
+
 ### Added
 - `server` (`akko-mcp-trino`) on every audit line, after `transport`, declared and required in `docs/audit-schema-v2.json`: a store that keeps the trails of several MCP servers of the same format (akko-mcp-atlas writes its own name) tells them apart. The Vector example maps it to ECS `service.name` and OCSF `metadata.product.name`.
 - A `tools/call` the MCP SDK refuses before any tool runs leaves a `refused` audit line and counts in `mcp_trino_request_refusals_total`: reason `unknown_tool` for a tool the server does not expose (its name kept printable, 64 characters at most), `invalid_arguments` for arguments the tool's signature refuses. Such a call left no trace before.
