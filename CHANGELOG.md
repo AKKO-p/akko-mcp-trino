@@ -9,6 +9,9 @@ All notable changes to this project are documented here. The format follows
 ### Security
 - The development and release locks move docutils to 0.23.1 (CVE-2026-144963, CVE-2026-144966). It is a tool of the build; the image does not contain it.
 
+### Documentation
+- The READMEs link to the 4-minute video, in English and in French.
+
 ## [0.11.0] - 2026-12-18
 
 ### Security
