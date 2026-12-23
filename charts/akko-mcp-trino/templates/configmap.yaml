@@ -10,6 +10,7 @@
   "TRINO_MAX_PAGE_BYTES" $v.trino.maxPageBytes
   "MCP_JWT_LEEWAY_SECONDS" $v.auth.leewaySeconds
   "MCP_CALL_TIMEOUT_SECONDS" $v.limits.callTimeoutSeconds
+  "MCP_PROGRESS_SECONDS" $v.limits.progressSeconds
   "MCP_MAX_CATALOGS" $v.limits.maxCatalogs
   "MCP_DESCRIBE_SCHEMA_TABLES" $v.limits.describeSchemaTables
   "MCP_DESCRIBE_SCHEMA_COLUMNS" $v.limits.describeSchemaColumns

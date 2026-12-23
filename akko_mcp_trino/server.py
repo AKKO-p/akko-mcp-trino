@@ -40,6 +40,7 @@ from .context import ContextChain, ContextLoop, ContextProvider, ContextSettings
 from .execution import CallGate
 from .extensions import Extension
 from .parse_pool import ParsePool
+from .progress import progress_reports
 from .sql_guard import parse_extra_reads
 from .tools import audited, register_query_tools, unrun_calls
 from .trino_client import TrinoClient, resolve_identity
@@ -285,6 +286,8 @@ def build_server(
         middleware.append(request_binding(metrics))
         if config.otel == "on":
             middleware.append(spans.server_spans(config.trino_identity_mode, config.transport))
+        if config.progress_seconds > 0:
+            middleware.append(progress_reports(config.progress_seconds))
         # Inside the binding: the line of a call no tool ran for says what the request said.
         middleware.append(unrun_calls(audit, metrics, known, config.trino_identity_mode))
     # The loop is only built here: its thread starts once every tool is registered.

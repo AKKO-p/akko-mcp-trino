@@ -223,8 +223,8 @@ def test_the_sdk_span_middleware_is_removed_whatever_the_mode():
         build_server(core_config(otel=mode), mcp_factory=lambda *a, **k: mcp)
         names = [type(m).__name__ for m in mcp.middleware]
         assert spans.SDK_MIDDLEWARE not in names
-        # the binding, the span with on, and the audit of a call no tool ran for
-        assert len(names) == (4 if mode == "on" else 3)
+        # the binding, the span with on, the progress, and the audit of a call no tool ran for
+        assert len(names) == (5 if mode == "on" else 4)
 
 
 def test_off_sends_no_span_even_with_an_sdk_in_the_process(platform_sdk, monkeypatch):

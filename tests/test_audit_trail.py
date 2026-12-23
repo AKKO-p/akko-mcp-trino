@@ -840,8 +840,9 @@ def test_the_server_installs_the_binding_when_the_sdk_has_middleware():
             self.middleware = []
 
     mcp, _ = build_server(core_config(), mcp_factory=lambda name, **_: _WithMiddleware())
-    binding, unrun = mcp.middleware
+    binding, progress, unrun = mcp.middleware
     assert binding.__qualname__.startswith("request_binding")
+    assert progress.__qualname__.startswith("progress_reports")
     assert unrun.__qualname__.startswith("unrun_calls")
 
 
