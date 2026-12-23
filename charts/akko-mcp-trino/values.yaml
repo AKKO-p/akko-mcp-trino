@@ -227,6 +227,7 @@ auth:
 # Limits of the tools; null keeps the server's default.
 limits:
   callTimeoutSeconds: null       # MCP_CALL_TIMEOUT_SECONDS (120)
+  progressSeconds: null          # MCP_PROGRESS_SECONDS (5; 0 sends no progress)
   maxCatalogs: null              # MCP_MAX_CATALOGS (10000)
   describeSchemaTables: null     # MCP_DESCRIBE_SCHEMA_TABLES (20)
   describeSchemaColumns: null    # MCP_DESCRIBE_SCHEMA_COLUMNS (1000)

@@ -85,6 +85,7 @@ CORE_MODULES = {
     "parse_worker",
     "plugins",
     "search",
+    "progress",
     "server",
     "shutdown",
     "spans",

@@ -40,6 +40,7 @@ from .context import ContextChain, ContextLoop, ContextProvider, ContextSettings
 from .execution import CallGate
 from .extensions import Extension
 from .parse_pool import ParsePool
+from .progress import progress_reports, takes_context
 from .sql_guard import parse_extra_reads
 from .tools import audited, register_query_tools, unrun_calls
 from .trino_client import TrinoClient, resolve_identity
@@ -97,6 +98,7 @@ class _AuditedServer:
         self._max_names, self._identity_mode = max_names, identity_mode
         self._gate = gate
         self.names: list[str] = []  # the tools a plugin or an extension added
+        self.own_progress: set[str] = set()  # those that may report their own progress
 
     def tool(self, *args: Any, **kwargs: Any) -> Callable[[Callable], Callable]:
         """The server's ``tool`` decorator, with the audit wrapped around the function."""
@@ -104,7 +106,7 @@ class _AuditedServer:
         name = kwargs.get("name") or (args[0] if args else None)
 
         def deco(fn: Callable) -> Callable:
-            self.names.append(name or fn.__name__)
+            self._added(name or fn.__name__, fn)
             return register(
                 audited(
                     self._audit,
@@ -122,7 +124,7 @@ class _AuditedServer:
     def add_tool(self, fn: Callable, *args: Any, **kwargs: Any) -> Any:
         """The server's ``add_tool``, with the audit wrapped around the function."""
         name = kwargs.get("name") or (args[0] if args else None)
-        self.names.append(name or fn.__name__)
+        self._added(name or fn.__name__, fn)
         wrapped = audited(
             self._audit,
             fn,
@@ -133,6 +135,11 @@ class _AuditedServer:
             gate=self._gate,
         )
         return self._mcp.add_tool(wrapped, *args, **kwargs)
+
+    def _added(self, name: str, fn: Callable) -> None:
+        self.names.append(name)
+        if takes_context(fn):
+            self.own_progress.add(name)
 
     def __getattr__(self, attr: str) -> Any:
         return getattr(self._mcp, attr)
@@ -281,10 +288,14 @@ def build_server(
     # The tools the server exposes, known once they are all registered: a tools/call for any
     # other name is refused unknown_tool.
     known: set[str] = set()
+    # The tools that may report their own progress, known at the same moment.
+    own_progress: set[str] = set()
     if isinstance(middleware, list):
         middleware.append(request_binding(metrics))
         if config.otel == "on":
             middleware.append(spans.server_spans(config.trino_identity_mode, config.transport))
+        if config.progress_seconds > 0:
+            middleware.append(progress_reports(config.progress_seconds, own_progress))
         # Inside the binding: the line of a call no tool ran for says what the request said.
         middleware.append(unrun_calls(audit, metrics, known, config.trino_identity_mode))
     # The loop is only built here: its thread starts once every tool is registered.
@@ -352,6 +363,7 @@ def build_server(
             registrar(plugin_view, client)
     exposed = _expose(config, mcp, plugin_view.names)
     known.update(exposed)
+    own_progress.update(plugin_view.own_progress, tools.own_progress)
     if tools_exposed is not None:
         tools_exposed(exposed)
     if context is not None:

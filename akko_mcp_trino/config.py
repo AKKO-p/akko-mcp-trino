@@ -18,6 +18,7 @@ from typing import Optional
 from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_REFUSALS_PER_MINUTE
 from .origins import problems as origin_problems
 from .parse_pool import DEFAULT_PARSE_SECONDS, DEFAULT_PARSE_WORKERS
+from .progress import DEFAULT_PROGRESS_SECONDS, MIN_PROGRESS_SECONDS
 from .sql_guard import governed_catalog, parse_extra_reads, validate_identifier
 from .trino_session import DEFAULT_CANCEL_SECONDS, DEFAULT_MAX_PAGE_BYTES
 
@@ -363,6 +364,9 @@ class Config:
     # it no query starts, the one running is cancelled, and the agent gets an
     # error, never a partial answer. 0 sets none.
     call_timeout_seconds: float = 120.0
+    # Seconds between two progress notifications of a running tool call, sent to a client that
+    # asked for them; 0 sends none.
+    progress_seconds: float = DEFAULT_PROGRESS_SECONDS
     # Streamable HTTP without a session (MCP_STATELESS_HTTP): each request stands alone, so any
     # replica answers it, whatever the revision of the client. The server sends no request to
     # the client (no sampling, no elicitation), so a session would carry nothing.
@@ -840,6 +844,7 @@ class Config:
             ("TRINO_CANCEL_TIMEOUT_SECONDS", self.trino_cancel_timeout),
             ("TRINO_QUERY_TIMEOUT_SECONDS", self.query_timeout_seconds),
             ("MCP_CALL_TIMEOUT_SECONDS", self.call_timeout_seconds),
+            ("MCP_PROGRESS_SECONDS", self.progress_seconds),
             ("MCP_SEARCH_RESERVE_SECONDS", self.search_reserve_seconds),
             ("MCP_CONTEXT_TIMEOUT_SECONDS", self.context_timeout_seconds),
             ("MCP_CONTEXT_RESERVE_SECONDS", self.context_reserve_seconds),
@@ -893,6 +898,12 @@ class Config:
     def _execution_problems(self) -> list[str]:
         """The calls at once, the readiness probe and the rate limits, each within its bounds."""
         found = []
+        # Written so that nan is refused too; infinity has its own line, with every setting.
+        if self.progress_seconds != 0 and not self.progress_seconds >= MIN_PROGRESS_SECONDS:
+            found.append(
+                f"MCP_PROGRESS_SECONDS={self.progress_seconds:g}: the progress of a call is "
+                f"reported every {MIN_PROGRESS_SECONDS:g} second or more, or never with 0"
+            )
         if not 1 <= self.max_concurrent_calls <= MAX_MAX_CONCURRENT_CALLS:
             found.append(
                 f"MCP_MAX_CONCURRENT_CALLS={self.max_concurrent_calls}: the server runs 1 to "
@@ -1183,6 +1194,9 @@ class Config:
             trino_identity_mode=os.environ.get("TRINO_IDENTITY_MODE", "jwt").lower(),
             trino_password=os.environ.get("TRINO_PASSWORD", ""),
             call_timeout_seconds=float(os.environ.get("MCP_CALL_TIMEOUT_SECONDS", "120")),
+            progress_seconds=float(
+                os.environ.get("MCP_PROGRESS_SECONDS", str(DEFAULT_PROGRESS_SECONDS))
+            ),
             stateless_http=read_flag(
                 "MCP_STATELESS_HTTP",
                 os.environ.get("MCP_STATELESS_HTTP"),

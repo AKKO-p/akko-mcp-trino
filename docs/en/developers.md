@@ -37,6 +37,7 @@ Every file in `akko_mcp_trino/` has one responsibility and its tests, in `tests/
 | `middleware.py` | the middleware: token verification, request id, the extensions' guards and documents |
 | `extensions.py` | the extension points and their loading |
 | `transport_security.py` | the Host header filter (`MCP_ALLOWED_HOSTS`) |
+| `progress.py` | the progress notifications of a long call (`MCP_PROGRESS_SECONDS`) |
 | `origins.py` | the check of the `Origin` header (`MCP_ALLOWED_ORIGINS`) |
 | `shutdown.py` | the clean stop over HTTP: answers that close their connection, then the calls in flight, then their Trino queries cancelled |
 | `audit.py` | the audit lines of a call and of a refusal, the request id, the client's address and the declared MCP client, the record and the time budget of a call |
@@ -105,6 +106,10 @@ The server loads nothing that is not named, and refuses to start on an unknown n
 this way go through the same client, hence the same identity mode as the built-in ones. Every tool
 a registrar adds through `mcp.tool()` or `mcp.add_tool()` leaves the same audit line, with no
 change to the plugin. `build_server(extra_tool_registrars=...)` does the same from Python.
+
+A long call reports its progress by itself (`MCP_PROGRESS_SECONDS`). A tool that takes the SDK's
+`Context` is left out: it may call `ctx.report_progress(...)`, and two counts on one token would
+go backwards.
 
 A registrar with a third argument receives the `ToolContext`:
 

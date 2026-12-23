@@ -112,6 +112,7 @@ from .errors import (
 from .execution import LATE, CallGate, Refusal, default_gate
 from .identity import current_principal, current_subject
 from .parse_pool import ParsePool, ParseRefused, shared_pool
+from .progress import takes_context
 from .search import search
 from .spans import call_ended
 from .sql_guard import (
@@ -1079,6 +1080,7 @@ class ToolContext:
         a list and its line names ``identity_mode``, and a page of a list holds
         ``page_size`` entries (``TRINO_MAX_ROWS``)."""
         self._mcp, self._client = mcp, client
+        self.own_progress: set[str] = set()  # the tools that may report their own progress
         self.audit = audit
         self.audit_max_names = audit_max_names
         self.identity_mode = identity_mode
@@ -1185,6 +1187,8 @@ class ToolContext:
         )
 
         def deco(fn: Callable) -> Callable:
+            if takes_context(fn):
+                self.own_progress.add(fn.__name__)
             if governed:  # the model must know what a masked value means
                 fn.__doc__ = (fn.__doc__ or "").rstrip() + "\n\n" + _GOVERNANCE_NOTE + "\n"
             return register(
