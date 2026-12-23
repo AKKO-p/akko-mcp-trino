@@ -283,7 +283,7 @@ requête sans token, la cinquième ligne de son processus :
 | `no_user_claim` | 401 | pas de `MCP_JWT_USER_CLAIM` utilisable |
 | la raison d'une extension | la sienne | `client_not_allowed`, `insufficient_scope` avec [`token-policy`](modules.md#token-policy) ; une raison qui n'est pas un mot court en minuscules est écrite et comptée comme `extension_refused` |
 | `host_not_allowed` | 421 | un `Host` hors de `MCP_ALLOWED_HOSTS` |
-| `origin_not_allowed` | 403 | un en-tête `Origin` alors que `MCP_ALLOWED_HOSTS` est posé |
+| `origin_not_allowed` | 403 | la requête d'une page web : un en-tête `Origin` hors de `MCP_ALLOWED_ORIGINS` |
 | `payload_too_large` | 413 | un corps plus gros que tout appel que ce serveur accepte (voir [Sécurité](security.md#les-requêtes-qui-ne-finissent-pas)) |
 | `request_body_timeout` | 408 | un corps qui n'est pas arrivé en entier en `MCP_REQUEST_BODY_SECONDS` |
 | `transport_refused` | tout autre | tout autre statut par lequel le transport refuse |

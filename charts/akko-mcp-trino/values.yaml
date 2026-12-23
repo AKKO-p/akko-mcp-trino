@@ -219,6 +219,10 @@ auth:
   # Behind an Ingress or a Route, list its host and the Service's name for callers in the
   # cluster (DNS rebinding protection).
   allowedHosts: []
+  # Web origins whose requests are accepted (MCP_ALLOWED_ORIGINS), for example
+  # https://app.example.com; empty accepts none. An MCP host that is not a browser sends no
+  # origin and needs no entry here.
+  allowedOrigins: []
 
 # Limits of the tools; null keeps the server's default.
 limits:

@@ -79,6 +79,7 @@ CORE_MODULES = {
     "modules/fingerprint_audit",
     "modules/token_policy",
     "modules/trino_tags",
+    "origins",
     "otel",
     "parse_pool",
     "parse_worker",
