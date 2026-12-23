@@ -1,8 +1,10 @@
 """The ``Origin`` header of a request: the web page it comes from.
 
-The MCP specification asks a server to check it on every HTTP request, against DNS rebinding
-and any web page that would talk to the server through its reader's browser. A browser writes
-the header itself, a page cannot change it, and an MCP host that is not a browser sends none.
+The MCP specification asks a server to check it, against DNS rebinding and any web page that
+would talk to the server through its reader's browser. A browser writes the header itself, on
+every POST (every MCP message) and on a GET to another origin, and a page cannot change it; an
+MCP host that is not a browser usually sends none. A GET to the page's own origin carries none:
+after DNS rebinding, only the Host header tells it apart (``MCP_ALLOWED_HOSTS``).
 So a request without an origin passes, and a request with one passes only when
 ``MCP_ALLOWED_ORIGINS`` lists it. None is listed by default.
 
@@ -23,7 +25,7 @@ ORIGIN_MESSAGE = (
     "this server does not accept requests from this web origin: "
     f"its administrator lists the accepted ones in {SETTING}"
 )
-_DEFAULT_PORTS = {"http": "80", "https": "443"}
+_DEFAULT_PORTS = {"http": 80, "https": 443}
 # An origin as a browser writes it (RFC 6454): a scheme, a host, a port. No path, no user.
 _ORIGIN = re.compile(
     r"(?P<scheme>[a-z][a-z0-9+.-]*)://(?P<host>\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(?P<port>[0-9]{1,5}))?"
@@ -40,12 +42,13 @@ def canonical(value: str) -> Optional[str]:
     found = _ORIGIN.fullmatch(value.strip().lower())
     if found is None:
         return None
-    scheme, host, port = found["scheme"], found["host"], found["port"]
-    if port is not None and not 0 < int(port) < 65536:
+    scheme, host = found["scheme"], found["host"]
+    port = int(found["port"]) if found["port"] else _DEFAULT_PORTS.get(scheme)
+    if port is not None and not 0 < port < 65536:
         return None
-    if port is None or port == _DEFAULT_PORTS.get(scheme):
+    if port == _DEFAULT_PORTS.get(scheme):
         return f"{scheme}://{host}"
-    return f"{scheme}://{host}:{int(port)}"
+    return f"{scheme}://{host}:{port}"
 
 
 def allowed_origins(setting: str) -> frozenset[str]:

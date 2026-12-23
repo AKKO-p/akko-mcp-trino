@@ -8,7 +8,8 @@ All notable changes to this project are documented here. The format follows
 
 ### Security
 - The development and release locks move docutils to 0.23.1 (CVE-2026-144963, CVE-2026-144966). It is a tool of the build; the image does not contain it.
-- The `Origin` header is checked on every HTTP request, as the MCP specification requires: a request from a web page is refused (403, `origin_not_allowed`) before its token is read, unless `MCP_ALLOWED_ORIGINS` lists its origin (chart: `auth.allowedOrigins`). Before, only a server with `MCP_ALLOWED_HOSTS` set checked it, and then accepted no origin at all. See MIGRATING.
+- The `Origin` header is checked before the token, as the MCP specification requires: a request that carries one is refused (403, `origin_not_allowed`) before its token is read, unless `MCP_ALLOWED_ORIGINS` lists its origin (chart: `auth.allowedOrigins`). Before, only a server with `MCP_ALLOWED_HOSTS` set checked it, and then accepted no origin at all. See MIGRATING.
+- A WebSocket opened on a route an extension adds is refused: it reached the route without passing the guard. No route of this server, nor of its modules, uses one.
 
 ## [0.11.0] - 2026-12-18
 

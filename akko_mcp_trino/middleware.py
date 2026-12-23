@@ -13,8 +13,10 @@ token is looked at or once it is verified, and the challenge a refusal carries.
 A guard can only refuse; the token is verified by the core whatever a guard
 answers.
 
-A request a web page sends (an ``Origin`` header) is refused 403 before anything else, unless
-``MCP_ALLOWED_ORIGINS`` lists its origin (see `akko_mcp_trino.origins`).
+A request a web page sends (an ``Origin`` header) is refused 403 before its token is read,
+unless ``MCP_ALLOWED_ORIGINS`` lists its origin (see `akko_mcp_trino.origins`). The public
+documents are served to anyone. A WebSocket is always refused: no transport of this server uses
+one, and the guards read HTTP requests.
 
 Without an extension, a refusal of the core says in its body what the client
 should send, and when ``MCP_RESOURCE_URL`` names this server, the core publishes
@@ -263,6 +265,10 @@ class AuthIdentityMiddleware:
 
     async def __call__(self, scope, receive, send):
         """Handle one ASGI request: serve public documents, bind the request id, then guard."""
+        if scope.get("type") == "websocket":
+            # Closed before it is accepted: the client reads a 403.
+            await send({"type": "websocket.close", "code": 1008})
+            return
         if scope.get("type") != "http":
             await self.app(scope, receive, send)
             return

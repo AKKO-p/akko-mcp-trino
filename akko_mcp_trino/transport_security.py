@@ -8,7 +8,7 @@ cluster and as a public name on the internet, and the SDK would answer 421
 Misdirected Request to both. The identity guard, not the Host header, is
 what protects this server; the filter is opt-in through ``MCP_ALLOWED_HOSTS``.
 
-The Origin header is another matter: the guard checks it on every request, whatever the Host
+The Origin header is another matter: the guard checks it before the token, whatever the Host
 filter (see `origins`). The SDK checks it again once its filter is on, so it is given the same
 origins.
 """

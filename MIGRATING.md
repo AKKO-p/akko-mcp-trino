@@ -4,7 +4,7 @@
 
 - **Requests from web pages are refused by default.** A request that carries an `Origin` header is
   answered `403`, `origin_not_allowed`, unless `MCP_ALLOWED_ORIGINS` lists that origin (chart:
-  `auth.allowedOrigins`). Hosts that are not browsers send no such header. Three deployments must
+  `auth.allowedOrigins`). Hosts that are not browsers usually send no such header; one that embeds a web view may. Three deployments must
   list their origins: a client that runs in a browser, a gateway that forwards the `Origin` of
   its own web page, and an extension whose routes serve a page that calls the server. With
   `MCP_ALLOWED_HOSTS` set, such a request was refused already; it can now be accepted.

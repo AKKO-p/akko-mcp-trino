@@ -43,6 +43,7 @@ def _served(setting="", **guard):
         ("https://app.example.com", "https://app.example.com"),
         ("HTTPS://App.Example.COM:443", "https://app.example.com"),
         ("http://localhost:80", "http://localhost"),
+        ("https://app.example.com:0443", "https://app.example.com"),
         ("http://localhost:6274", "http://localhost:6274"),
         ("https://app.example.com:80", "https://app.example.com:80"),
         ("http://[::1]:3000", "http://[::1]:3000"),
@@ -117,6 +118,24 @@ def test_an_origin_not_listed_is_refused_before_the_token_is_read(origin):
 @pytest.mark.parametrize("origin", ["https://app.example.com", "HTTP://LOCALHOST:6274"])
 def test_a_listed_origin_passes(origin):
     assert _served(LISTED).post("/mcp", headers={"Origin": origin}).status_code == 200
+
+
+def test_a_websocket_is_refused_whatever_it_carries():
+    """A route an extension adds may be a WebSocket: the guards read HTTP requests only."""
+    from starlette.routing import WebSocketRoute
+    from starlette.websockets import WebSocketDisconnect
+
+    async def never(_ws):
+        raise AssertionError("the route was reached")
+
+    app = Starlette(routes=[WebSocketRoute("/ws", never)])
+    app.add_middleware(AuthIdentityMiddleware, origins=allowed_origins(LISTED))
+    with pytest.raises(WebSocketDisconnect) as refused:
+        with TestClient(app).websocket_connect(
+            "/ws", headers={"Origin": "https://app.example.com"}
+        ):
+            pass
+    assert refused.value.code == 1008
 
 
 def test_two_origins_in_one_request_are_refused_even_listed():
