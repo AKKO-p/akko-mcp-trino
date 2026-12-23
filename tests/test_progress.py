@@ -13,6 +13,7 @@ import pytest
 import uvicorn
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import Context
 
 from akko_mcp_trino.app import build_asgi_app
 from akko_mcp_trino.config import Config
@@ -130,6 +131,19 @@ def test_no_interval_is_no_middleware(monkeypatch):
     assert counts[1] == counts[0] + 1
 
 
+async def _counts(ctx: Context) -> str:
+    """A tool that reports its own progress."""
+    for step in range(1, 5):
+        await ctx.report_progress(step, 100)
+        await asyncio.sleep(0.6)
+    return "done"
+
+
+def _named(fn, name):
+    fn.__name__ = name
+    return fn
+
+
 @pytest.mark.parametrize("stateless", [True, False])
 def test_a_real_client_reads_the_progress_of_a_slow_tool(monkeypatch, stateless):
     """The real SDK, server and client, over HTTP: a plugin's tool that holds its thread."""
@@ -146,7 +160,13 @@ def test_a_real_client_reads_the_progress_of_a_slow_tool(monkeypatch, stateless)
             time.sleep(2.6)
             return "done"
 
-    mcp, _ = build_server(config, extra_tool_registrars=[slow])
+        mcp.add_tool(_counts, name="counts")
+        mcp.tool(name="counts_too")(_counts)
+
+    def slow_too(_mcp, _client, tools):
+        tools.tool("Counts")(_named(_counts, "counts_three"))
+
+    mcp, _ = build_server(config, extra_tool_registrars=[slow, slow_too])
     app = build_asgi_app(config, mcp, auth_provider=None)
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -169,6 +189,14 @@ def test_a_real_client_reads_the_progress_of_a_slow_tool(monkeypatch, stateless)
             await session.initialize()
             answer = await session.call_tool("slow_tool", {}, progress_callback=on_progress)
             assert answer.content[0].text == "done"
+            for name in ("counts", "counts_too", "counts_three"):
+                own = []
+
+                async def on_own(progress, total, message, own=own):
+                    own.append((progress, total))
+
+                await session.call_tool(name, {}, progress_callback=on_own)
+                assert own == [(step, 100) for step in range(1, 5)], name
 
     try:
         anyio.run(main)

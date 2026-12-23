@@ -10,9 +10,11 @@ shorter than the interval sends none.
 requires; there is no ``total``, since Trino does not say how long a query will last. The message
 holds nothing of the statement, of the data or of the caller.
 
-It works for every tool, a plugin's included, from one place: a middleware of the MCP SDK. What
-it sends never changes the call: a notification that fails ends the reports, not the call, and
-none leaves after the answer.
+It works from one place, a middleware of the MCP SDK, for every built-in tool and every tool of a
+plugin that takes no SDK ``Context``. A tool that takes one may report its own progress, on the
+same token: two counts would go backwards, so its progress is left to it. What the middleware
+sends never changes the call: a notification that fails ends the reports, not the call, and none
+leaves after the answer.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Collection, Mapping
 
 # The shortest interval but 0 (off): a report is for a person, and each one is a message.
 MIN_PROGRESS_SECONDS = 1.0
@@ -52,11 +54,22 @@ async def _report(session: Any, every: float) -> None:
         _log.debug("the progress of a call is no longer reported: %s", type(exc).__name__)
 
 
-def progress_reports(every: float) -> Callable[[Any, Callable[[Any], Any]], Any]:
-    """The SDK middleware that reports the progress of tool calls every ``every`` seconds."""
+def takes_context(fn: Callable[..., Any]) -> bool:
+    """Whether a tool's function receives the SDK's ``Context``, so may report its progress."""
+    from mcp.server.mcpserver.utilities.context_injection import find_context_parameter
+
+    return find_context_parameter(fn) is not None
+
+
+def progress_reports(
+    every: float, own: Collection[str] = ()
+) -> Callable[[Any, Callable[[Any], Any]], Any]:
+    """The SDK middleware that reports the progress of tool calls every ``every`` seconds, but
+    of the tools named in ``own``, which report theirs. ``own`` is read at each call: the server
+    fills it once its tools are registered."""
 
     async def report(ctx: Any, call_next: Callable[[Any], Any]) -> Any:
-        if not asked(ctx):
+        if not asked(ctx) or (getattr(ctx, "params", None) or {}).get("name") in own:
             return await call_next(ctx)
         reports = asyncio.create_task(_report(ctx.session, every))
         try:

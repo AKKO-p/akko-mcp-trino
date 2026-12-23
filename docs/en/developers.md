@@ -107,6 +107,10 @@ this way go through the same client, hence the same identity mode as the built-i
 a registrar adds through `mcp.tool()` or `mcp.add_tool()` leaves the same audit line, with no
 change to the plugin. `build_server(extra_tool_registrars=...)` does the same from Python.
 
+A long call reports its progress by itself (`MCP_PROGRESS_SECONDS`). A tool that takes the SDK's
+`Context` is left out: it may call `ctx.report_progress(...)`, and two counts on one token would
+go backwards.
+
 A registrar with a third argument receives the `ToolContext`:
 
 - `tools.tool(title, governed=..., open_world=...)` registers a tool with its MCP annotations.

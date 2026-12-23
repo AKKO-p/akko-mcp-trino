@@ -432,11 +432,18 @@
       "type": "object",
       "properties": {
         "progressSeconds": {
-          "type": [
-            "number",
-            "null"
-          ],
-          "minimum": 0
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "const": 0
+            },
+            {
+              "type": "number",
+              "minimum": 1
+            }
+          ]
         },
         "callTimeoutSeconds": {
           "type": [

@@ -7,7 +7,7 @@ All notable changes to this project are documented here. The format follows
 ## [Unreleased]
 
 ### Added
-- A tool call that lasts reports its progress to a client that asked for it (`progressToken`): `notifications/progress` every `MCP_PROGRESS_SECONDS` (5 by default, 0 for none; chart: `limits.progressSeconds`), with the seconds elapsed. It covers every tool, a plugin's included. The answer still comes once, at the end.
+- A tool call that lasts reports its progress to a client that asked for it (`progressToken`): `notifications/progress` every `MCP_PROGRESS_SECONDS` (5 by default, 0 for none; chart: `limits.progressSeconds`), with the seconds elapsed. It covers every tool but a plugin's that takes the SDK's `Context`, which may report its own. The answer still comes once, at the end.
 
 ### Security
 - The development and release locks move docutils to 0.23.1 (CVE-2026-144963, CVE-2026-144966). It is a tool of the build; the image does not contain it.

@@ -111,6 +111,10 @@ Chaque tool qu'une fonction d'enregistrement ajoute par `mcp.tool()` ou `mcp.add
 même ligne d'audit, sans rien changer au plugin. `build_server(extra_tool_registrars=...)` fait la
 même chose depuis Python.
 
+Un appel long signale de lui-même son avancement (`MCP_PROGRESS_SECONDS`). Un tool qui reçoit le
+`Context` du SDK en est exclu : il peut appeler `ctx.report_progress(...)`, et deux compteurs sur
+un même jeton reculeraient.
+
 Une fonction d'enregistrement à trois arguments reçoit le `ToolContext` :
 
 - `tools.tool(title, governed=..., open_world=...)` enregistre un tool avec ses annotations MCP.
