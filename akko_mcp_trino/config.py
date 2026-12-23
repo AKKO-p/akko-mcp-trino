@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .audit import DEFAULT_AUDIT_MAX_NAMES, DEFAULT_REFUSALS_PER_MINUTE
+from .origins import problems as origin_problems
 from .parse_pool import DEFAULT_PARSE_SECONDS, DEFAULT_PARSE_WORKERS
 from .sql_guard import governed_catalog, parse_extra_reads, validate_identifier
 from .trino_session import DEFAULT_CANCEL_SECONDS, DEFAULT_MAX_PAGE_BYTES
@@ -314,9 +315,12 @@ class Config:
     # behind the identity guard, reached as a service name in a cluster and
     # as a public name on the internet. A comma-separated list turns the
     # filter on for exactly those hosts (`host` or `host:port`; `host:*` for
-    # any port is the only wildcard). Once on, a request that carries an
-    # `Origin` header is refused 403: no origin is allowed.
+    # any port is the only wildcard).
     allowed_hosts: str = ""
+    # The web origins whose requests are accepted (`https://app.example.com`), comma-separated.
+    # Empty, the default, accepts none: a request with an `Origin` header comes from a web
+    # page, and is refused 403. An MCP host that is not a browser sends no such header.
+    allowed_origins: str = ""
     # stdio only: the user's access token, verified like a bearer header would
     # be. A local host (Claude Desktop, Cursor, Vibe) launches the server for
     # one person; that token names the verified caller of the whole process.
@@ -828,9 +832,9 @@ class Config:
         return found
 
     def _security_problems(self) -> list[str]:
-        """The JWKS bounds, every time setting finite, and the TLS settings free of
-        boolean look-alikes."""
-        found = []
+        """The web origins, the JWKS bounds, every time setting finite, and the TLS settings
+        free of boolean look-alikes."""
+        found = origin_problems(self.allowed_origins)
         for name, value in (
             ("TRINO_REQUEST_TIMEOUT_SECONDS", self.trino_request_timeout),
             ("TRINO_CANCEL_TIMEOUT_SECONDS", self.trino_cancel_timeout),
@@ -1159,6 +1163,7 @@ class Config:
                 "MCP_AUTH_REQUIRED", os.environ.get("MCP_AUTH_REQUIRED"), True, invalid
             ),
             allowed_hosts=os.environ.get("MCP_ALLOWED_HOSTS", ""),
+            allowed_origins=os.environ.get("MCP_ALLOWED_ORIGINS", ""),
             user_token=os.environ.get("MCP_USER_TOKEN", ""),
             trino_http_scheme=os.environ.get("TRINO_HTTP_SCHEME", "http").lower(),
             trino_verify=os.environ.get("TRINO_VERIFY", "true"),

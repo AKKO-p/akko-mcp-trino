@@ -13,6 +13,9 @@ token is looked at or once it is verified, and the challenge a refusal carries.
 A guard can only refuse; the token is verified by the core whatever a guard
 answers.
 
+A request a web page sends (an ``Origin`` header) is refused 403 before anything else, unless
+``MCP_ALLOWED_ORIGINS`` lists its origin (see `akko_mcp_trino.origins`).
+
 Without an extension, a refusal of the core says in its body what the client
 should send, and when ``MCP_RESOURCE_URL`` names this server, the core publishes
 its protected resource metadata (RFC 9728) and points to it in the challenge of
@@ -57,7 +60,7 @@ import ipaddress
 import logging
 import re
 import uuid
-from typing import Any, Mapping, Sequence
+from typing import Any, Collection, Mapping, Sequence
 from urllib.parse import parse_qs, urlsplit
 
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
@@ -87,6 +90,7 @@ from .identity import (
     set_current_bearer,
     set_current_principal,
 )
+from .origins import ORIGIN_MESSAGE, ORIGIN_NOT_ALLOWED, refused
 
 # The W3C header a gateway that traces sets; read from a trusted proxy only.
 TRACEPARENT_HEADER = "traceparent"
@@ -107,7 +111,7 @@ MISSING_TOKEN = "missing_token"
 # one, a path it does not serve otherwise.
 TRANSPORT_REFUSALS = {
     400: "bad_request",
-    403: "origin_not_allowed",
+    403: ORIGIN_NOT_ALLOWED,
     405: "method_not_allowed",
     406: "not_acceptable",
     408: "request_body_timeout",
@@ -236,12 +240,14 @@ class AuthIdentityMiddleware:
         audit: Any = None,
         metrics: Any = None,
         trusted_proxies: Sequence[Any] = (),
+        origins: Collection[str] = (),
     ):
         """Mount on ``app``; ``documents`` are the core's public documents and
         ``metadata_url`` the protected resource metadata a 401 points to; ``extensions``
         add their documents, guards and challenges, which take precedence. ``audit``, when
         given, receives one `RefusalEvent` per refused request, and ``metrics`` count them;
-        ``trusted_proxies`` are the networks whose ``X-Forwarded-For`` is read."""
+        ``trusted_proxies`` are the networks whose ``X-Forwarded-For`` is read; ``origins``
+        are the web origins whose requests are accepted, none by default (see `origins`)."""
         self.app = app
         self._auth = auth_provider
         self._require = require_auth
@@ -250,6 +256,7 @@ class AuthIdentityMiddleware:
         self._audit = audit
         self._metrics = metrics
         self._proxies = tuple(trusted_proxies)
+        self._origins = frozenset(origins)
         self._documents: dict[str, dict] = dict(documents)
         for ext in self._extensions:
             self._documents.update(ext.public_documents())
@@ -340,6 +347,11 @@ class AuthIdentityMiddleware:
             _log.error("the audit line of a refusal was not written: %s", type(exc).__name__)
 
     async def _handle(self, scope, receive, send, headers) -> None:
+        # Before the token is read: a web page is refused whatever it carries.
+        if refused(scope, self._origins):
+            web_page = Refusal(ORIGIN_NOT_ALLOWED, status=403, message=ORIGIN_MESSAGE)
+            await self._refuse(web_page, scope, receive, send, ORIGIN_NOT_ALLOWED)
+            return
         bearer = extract_bearer_token(headers)
         admission = Admission(headers=headers, bearer=bearer)
         for ext in self._extensions:

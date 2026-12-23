@@ -127,6 +127,9 @@ data:
   {{- with $v.auth.allowedHosts }}
   MCP_ALLOWED_HOSTS: {{ join "," . | quote }}
   {{- end }}
+  {{- with $v.auth.allowedOrigins }}
+  MCP_ALLOWED_ORIGINS: {{ join "," . | quote }}
+  {{- end }}
   {{- with $v.extraReadCommands }}
   MCP_EXTRA_READ_COMMANDS: {{ join "," . | quote }}
   {{- end }}

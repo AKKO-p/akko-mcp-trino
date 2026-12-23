@@ -29,6 +29,7 @@ from .extensions import Admission, Extension
 from .http_limits import RequestBody, body_limit
 from .identity import set_current_bearer, set_current_principal
 from .middleware import MISSING_TOKEN, AuthIdentityMiddleware, protected_resource, refusal_reason
+from .origins import allowed_origins
 from .tools import mark_audited
 from .transport_security import transport_security_for
 
@@ -165,7 +166,7 @@ def build_asgi_app(
     # Left unset, the SDK assumes a localhost server and answers 421 to any
     # other Host header: a pod reached by its service name would refuse every
     # call. The setting is always explicit here (see `transport_security`).
-    security = transport_security_for(config.allowed_hosts)
+    security = transport_security_for(config.allowed_hosts, config.allowed_origins)
     if config.transport == "sse":
         app = mcp.sse_app(transport_security=security)
     elif config.transport == "streamable-http":
@@ -203,6 +204,7 @@ def build_asgi_app(
         audit=audit,
         metrics=metrics,
         trusted_proxies=proxy_networks(config.trusted_proxies),
+        origins=allowed_origins(config.allowed_origins),
     )
     return app
 

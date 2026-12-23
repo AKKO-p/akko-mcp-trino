@@ -275,7 +275,7 @@ An example line, a request without a token, the fifth line of its process:
 | `no_user_claim` | 401 | no usable `MCP_JWT_USER_CLAIM` |
 | an extension's reason | its own | `client_not_allowed`, `insufficient_scope` with [`token-policy`](modules.md#token-policy); a reason that is not a short lower-case word is written and counted as `extension_refused` |
 | `host_not_allowed` | 421 | a `Host` outside `MCP_ALLOWED_HOSTS` |
-| `origin_not_allowed` | 403 | an `Origin` header while `MCP_ALLOWED_HOSTS` is set |
+| `origin_not_allowed` | 403 | a web page's request: an `Origin` header not in `MCP_ALLOWED_ORIGINS` |
 | `payload_too_large` | 413 | a body larger than any call this server accepts (see [Security](security.md#requests-that-never-end)) |
 | `request_body_timeout` | 408 | a body not received whole within `MCP_REQUEST_BODY_SECONDS` |
 | `transport_refused` | any other | any other status the transport refuses with |
