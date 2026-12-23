@@ -30,6 +30,13 @@
 
 Alice et Carol posent la même question au même serveur, et Trino applique les règles de chacune.
 
+<p align="center">
+  <a href="https://youtu.be/Ya-BtS63m6w"><img src="https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/docs/images/video-fr.jpg" width="560" alt="Voir la vidéo, 4 minutes : Parlez à vos données. Une question tapée en langage naturel : quels clients importants ont réduit leurs commandes après un incident de livraison ?"></a>
+</p>
+
+La [vidéo de 4 minutes](https://youtu.be/Ya-BtS63m6w) montre pourquoi il faut Trino et un serveur MCP
+entre un assistant IA et vos données. C'est une démonstration animée, avec des données fictives.
+
 akko-mcp-trino est un serveur [MCP](https://modelcontextprotocol.io) pour Trino. Un agent peut s'en
 servir pour trouver des tables et des colonnes, décrire un schéma ou une table, lister les
 catalogs, les schémas et les tables, et expliquer ou exécuter une requête. Le serveur analyse

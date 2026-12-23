@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- The READMEs link to the 4-minute video, in English and in French.
+
 ## [0.11.0] - 2026-12-18
 
 ### Security
