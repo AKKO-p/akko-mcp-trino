@@ -120,6 +120,9 @@ data:
   {{- with $v.auth.userClaim }}
   MCP_JWT_USER_CLAIM: {{ . | quote }}
   {{- end }}
+  {{- with $v.auth.userCase }}
+  MCP_JWT_USER_CASE: {{ . | quote }}
+  {{- end }}
   {{- with $v.auth.algorithms }}
   MCP_JWT_ALGORITHMS: {{ join "," . | quote }}
   {{- end }}

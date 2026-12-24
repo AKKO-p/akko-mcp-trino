@@ -115,7 +115,7 @@ they would silently override the render-time checks.
   "TRINO_TOKEN_EXCHANGE_SCOPE" "trino.tokenExchange.scope" "TRINO_TOKEN_EXCHANGE_VERIFY" "trino.tokenExchange.verify and ca"
   "MCP_AUTH_ENABLED" "auth.enabled" "MCP_AUTH_REQUIRED" "auth.required" "MCP_JWKS_URL" "auth.jwksUrl"
   "MCP_OIDC_ISSUER" "auth.issuer" "MCP_OIDC_AUDIENCE" "auth.audience" "MCP_RESOURCE_URL" "auth.resourceUrl"
-  "MCP_JWT_USER_CLAIM" "auth.userClaim" "MCP_JWT_ALGORITHMS" "auth.algorithms" "MCP_JWT_LEEWAY_SECONDS" "auth.leewaySeconds"
+  "MCP_JWT_USER_CLAIM" "auth.userClaim" "MCP_JWT_USER_CASE" "auth.userCase" "MCP_JWT_ALGORITHMS" "auth.algorithms" "MCP_JWT_LEEWAY_SECONDS" "auth.leewaySeconds"
   "MCP_ALLOWED_HOSTS" "auth.allowedHosts" "MCP_EXTRA_READ_COMMANDS" "extraReadCommands"
   "MCP_CALL_TIMEOUT_SECONDS" "limits.callTimeoutSeconds" "MCP_MAX_CATALOGS" "limits.maxCatalogs"
   "MCP_DESCRIBE_SCHEMA_TABLES" "limits.describeSchemaTables" "MCP_DESCRIBE_SCHEMA_COLUMNS" "limits.describeSchemaColumns"

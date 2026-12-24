@@ -404,6 +404,30 @@ def test_a_claim_name_is_accepted(value):
     assert not any("MCP_JWT_USER_CLAIM" in p for p in _cfg(True, jwt_user_claim=value).problems())
 
 
+@pytest.mark.parametrize(
+    ("case", "subject"), [("", "JDoe-1"), ("lower", "jdoe-1"), ("upper", "JDOE-1")]
+)
+def test_mcp_jwt_user_case_gives_the_name_the_case_of_the_access_rules(case, subject):
+    """An issuer writes JDOE, Trino's rules know jdoe: two users for rules that compare names
+    exactly. The name is kept as written unless a case is asked for."""
+    provider = _built_for(jwt_user_case=case)
+    assert provider.verify(_bearer(_sign({"sub": "JDoe-1"}))).subject == subject
+
+
+def test_the_case_never_turns_another_character_into_an_ascii_letter():
+    """U+212A, the Kelvin sign, is `k` for str.lower(): one user would become another."""
+    provider = _built_for(jwt_user_case="lower")
+    assert provider.verify(_bearer(_sign({"sub": "\u212aIM"}))).subject == "\u212aim"
+
+
+def test_the_user_case_is_read_from_the_environment_and_checked(monkeypatch):
+    assert Config.from_env().jwt_user_case == ""
+    monkeypatch.setenv("MCP_JWT_USER_CASE", " Lower ")
+    assert Config.from_env().jwt_user_case == "lower"
+    assert not any("MCP_JWT_USER_CASE" in p for p in _cfg(True, jwt_user_case="upper").problems())
+    assert any("MCP_JWT_USER_CASE" in p for p in _cfg(True, jwt_user_case="title").problems())
+
+
 @pytest.mark.parametrize("value", ["a b", "sub;drop", "1abc", "é"])
 def test_a_malformed_claim_name_refuses_to_start(value):
     assert any("MCP_JWT_USER_CLAIM" in p for p in _cfg(True, jwt_user_claim=value).problems())
