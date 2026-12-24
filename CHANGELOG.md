@@ -6,10 +6,13 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-24
+
 ### Added
 - `MCP_JWT_USER_CASE` (`auth.userCase` in the chart): `lower` or `upper` gives that case to the user's name read from the token, for an identity provider that writes the login in another case than Trino's access rules. Empty by default: the name is kept as the token writes it.
 
 ### Security
+- The UBI 9 image moves to the current Red Hat bases: sqlite-libs 3.34.1-13 (CVE-2026-154739, CVE-2026-154740), shadow-utils 4.9-17.el9_9.1 (CVE-2026-150246) and libxml2 2.9.13-18.el9_9.2.
 - The development and release locks move docutils to 0.23.1 (CVE-2026-144963, CVE-2026-144966). It is a tool of the build; the image does not contain it.
 
 ### Documentation
