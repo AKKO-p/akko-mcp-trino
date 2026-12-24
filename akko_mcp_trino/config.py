@@ -249,6 +249,8 @@ MIN_CONTEXT_RESERVE_SECONDS = 0.3
 
 # What a claim the server reads may be called: a top-level claim, never a path.
 _CLAIM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_:./#-]*")
+# What MCP_JWT_USER_CASE may ask for, besides empty.
+USER_CASES = ("lower", "upper")
 
 
 def claim_names(value: str) -> tuple[str, ...]:
@@ -403,6 +405,10 @@ class Config:
     # opaque id the access rules do not know (Keycloak's UUID) names another claim
     # (`preferred_username`, `upn`, `uid`...). A token without it is refused.
     jwt_user_claim: str = "sub"
+    # The case given to the user's name: as the token writes it (empty, the default), or its
+    # ASCII letters in `lower` or `upper` case, for an issuer that writes the login in
+    # another case than the access rules, which compare names exactly.
+    jwt_user_case: str = ""
     # The claims that name the application that asked for the token, and the claims that
     # hold its scopes, comma-separated, in order: the first one present wins. `azp` (OpenID
     # Connect) then `client_id` (RFC 9068), and `scope` (RFC 6749 §3.3), by default; Entra ID
@@ -817,6 +823,11 @@ class Config:
                 "letters, digits and _ : . / # - (sub, upn, preferred_username, "
                 "https://example.com/uid)"
             )
+        if self.jwt_user_case not in ("", *USER_CASES):
+            found.append(
+                f"MCP_JWT_USER_CASE={self.jwt_user_case!r}: lower, upper, or empty to keep the "
+                "user's name as the token writes it"
+            )
         for name, value in (
             ("TRINO_QUERY_TIMEOUT_SECONDS", self.query_timeout_seconds),
             ("MCP_CALL_TIMEOUT_SECONDS", self.call_timeout_seconds),
@@ -1212,6 +1223,7 @@ class Config:
             extra_read_commands=os.environ.get("MCP_EXTRA_READ_COMMANDS", ""),
             jwt_algorithms=os.environ.get("MCP_JWT_ALGORITHMS", "RS256"),
             jwt_user_claim=os.environ.get("MCP_JWT_USER_CLAIM", "sub").strip() or "sub",
+            jwt_user_case=os.environ.get("MCP_JWT_USER_CASE", "").strip().lower(),
             jwt_client_claims=os.environ.get("MCP_JWT_CLIENT_CLAIMS", "azp,client_id"),
             jwt_scope_claims=os.environ.get("MCP_JWT_SCOPE_CLAIMS", "scope"),
             resource_url=os.environ.get("MCP_RESOURCE_URL", ""),

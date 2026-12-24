@@ -148,7 +148,8 @@ def check_config(config: Config, *, strict: bool = False) -> int:
         f"audience={config.oidc_audience or '-'} resource={config.resource_url or '-'}",
         "audiences accepted: "
         + (", ".join(accepted_audiences(config, _audiences(extensions))) or "-"),
-        f"token signatures: {','.join(_algorithms(config))}; user from: {config.jwt_user_claim}; "
+        f"token signatures: {','.join(_algorithms(config))}; user from: {config.jwt_user_claim}"
+        f"{' in ' + config.jwt_user_case + ' case' if config.jwt_user_case else ''}; "
         f"client from: {','.join(config.client_claims())}; scopes from: "
         f"{','.join(config.scope_claims())}",
         f"user token (stdio): {'set' if config.user_token else '-'}",

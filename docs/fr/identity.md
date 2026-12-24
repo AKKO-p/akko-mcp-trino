@@ -95,6 +95,11 @@ aussi une valeur opaque dans `sub`. Nommez le claim que vos règles d'accès con
 jamais sur un autre. Il accepte les signatures RS256 par défaut (`MCP_JWT_ALGORITHMS`, par exemple
 `RS256,RS512`).
 
+Un identity provider peut écrire l'identifiant dans une autre casse que vos règles d'accès : `JDOE`
+dans le token, `jdoe` dans les règles. Trino refuse alors la requête, souvent avec `Cannot execute
+query`. Posez `MCP_JWT_USER_CASE=lower` (ou `upper`), seulement si deux utilisateurs ne diffèrent
+jamais par la seule casse.
+
 [Okta et Microsoft Entra ID](identity-providers.md) donne les réglages pour ces deux-là.
 
 ## Sans token exchange (`impersonation`)

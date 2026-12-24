@@ -6,6 +6,9 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `MCP_JWT_USER_CASE` (`auth.userCase` in the chart): `lower` or `upper` gives that case to the user's name read from the token, for an identity provider that writes the login in another case than Trino's access rules. Empty by default: the name is kept as the token writes it.
+
 ### Security
 - The development and release locks move docutils to 0.23.1 (CVE-2026-144963, CVE-2026-144966). It is a tool of the build; the image does not contain it.
 

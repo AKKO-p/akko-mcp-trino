@@ -382,6 +382,14 @@
         "userClaim": {
           "type": "string"
         },
+        "userCase": {
+          "type": "string",
+          "enum": [
+            "",
+            "lower",
+            "upper"
+          ]
+        },
         "algorithms": {
           "type": "array",
           "items": {

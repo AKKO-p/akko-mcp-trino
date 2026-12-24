@@ -17,6 +17,7 @@ import time
 from concurrent.futures import Future
 from dataclasses import dataclass, field
 from functools import partial
+from string import ascii_lowercase, ascii_uppercase
 from typing import Any, Callable, Optional, Protocol, Sequence, Union
 from urllib.parse import urlsplit
 
@@ -203,6 +204,7 @@ def build_auth(
         refused_audiences=refused,
         algorithms=parse_jwt_algorithms(config.jwt_algorithms),
         user_claim=config.jwt_user_claim,
+        user_case=config.jwt_user_case,
         client_claims=config.client_claims(),
         scope_claims=config.scope_claims(),
     )
@@ -248,16 +250,25 @@ def _scopes(claim) -> tuple[str, ...]:
     return ()
 
 
+_USER_CASES = {
+    "lower": str.maketrans(ascii_uppercase, ascii_lowercase),
+    "upper": str.maketrans(ascii_lowercase, ascii_uppercase),
+}
+
+
 def _principal_from_claims(
     claims: dict,
     user_claim: str = "sub",
     client_claims: Sequence[str] = CLIENT_CLAIMS,
     scope_claims: Sequence[str] = SCOPE_CLAIMS,
+    user_case: str = "",
 ) -> Optional[Principal]:
     """The caller a verified token names: the text in the ``user_claim`` claim
     (``MCP_JWT_USER_CLAIM``, ``sub`` by default), a top-level claim read as written. A token
     without it, or whose value is not text, is empty, or has surrounding spaces or control
-    characters, names nobody (None): never another claim, never a cleaned-up value."""
+    characters, names nobody (None): never another claim, never a cleaned-up value.
+    ``user_case`` (``MCP_JWT_USER_CASE``) changes the case of its ASCII letters only:
+    Unicode folding would turn some other characters into ASCII ones, one user into another."""
     value = claims.get(user_claim)
     if (
         not isinstance(value, str)
@@ -269,7 +280,7 @@ def _principal_from_claims(
     access = claims.get("realm_access")
     roles = access.get("roles") if isinstance(access, dict) else None
     return Principal(
-        subject=value,
+        subject=value.translate(_USER_CASES[user_case]) if user_case else value,
         roles=roles if isinstance(roles, list) else [],
         email=str(claims.get("email") or ""),
         token_id=str(claims.get("jti") or ""),
@@ -513,6 +524,7 @@ class JwksJwtAuth:
         user_claim: str = "sub",
         client_claims: Sequence[str] = CLIENT_CLAIMS,
         scope_claims: Sequence[str] = SCOPE_CLAIMS,
+        user_case: str = "",
     ):
         """Verify tokens against ``jwks_url`` for ``issuer`` and ``audience`` (one value or
         several, any of which may match), refusing a token that also names one of
@@ -520,9 +532,11 @@ class JwksJwtAuth:
         public-key ones only (``JWT_ALGORITHMS``), RS256 when none is given: a shared-secret
         algorithm or ``none`` raises ValueError, here as at start. ``client_claims`` and
         ``scope_claims`` name the claims read for the client and the scopes, in order.
+        ``user_case`` is ``lower``, ``upper``, or empty to keep the user's name as written.
         """
         self._refused = frozenset(refused_audiences)
         self._user_claim = user_claim
+        self._user_case = user_case
         self._client_claims = tuple(client_claims)
         self._scope_claims = tuple(scope_claims)
         self._issuer = issuer
@@ -584,7 +598,7 @@ class JwksJwtAuth:
             log.info("token refused: issued for another resource")
             return TokenVerdict(None, "wrong_audience")
         principal = _principal_from_claims(
-            claims, self._user_claim, self._client_claims, self._scope_claims
+            claims, self._user_claim, self._client_claims, self._scope_claims, self._user_case
         )
         if principal is None:
             log.info("token refused: no %s claim", self._user_claim)

@@ -93,6 +93,10 @@ opaque value in `sub`. Name the claim your access rules know, such as `upn`,
 to another one. It accepts RS256 signatures by default (`MCP_JWT_ALGORITHMS`, for example
 `RS256,RS512`).
 
+An identity provider may write the login in another case than your access rules: `JDOE` in the
+token, `jdoe` in the rules. Trino then refuses the query, often with `Cannot execute query`. Set
+`MCP_JWT_USER_CASE=lower` (or `upper`). Set it only if two users never differ by case alone.
+
 [Okta and Microsoft Entra ID](identity-providers.md) gives the settings for these two.
 
 ## Without token exchange (`impersonation`)

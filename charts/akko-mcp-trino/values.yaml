@@ -211,6 +211,9 @@ auth:
   resourceUrl: ""
   # The claim that names the user (MCP_JWT_USER_CLAIM); empty keeps `sub`.
   userClaim: ""
+  # The case given to that name (MCP_JWT_USER_CASE): lower or upper, when the provider writes
+  # it in another case than Trino's access rules; empty keeps it as the token writes it.
+  userCase: ""
   # Signature algorithms a token may use (MCP_JWT_ALGORITHMS); empty keeps RS256.
   algorithms: []
   # Clock drift tolerance (MCP_JWT_LEEWAY_SECONDS); null keeps 30.
