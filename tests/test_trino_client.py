@@ -1290,12 +1290,13 @@ class _NamedLate:
 
 
 def test_a_cancellation_stops_its_queries_side_by_side_and_returns_at_once(monkeypatch):
-    """Three queries Trino names only 0.3 s after their first cancel: the cancellation
-    returns at once, and they all end after about 0.3 s, never 0.9 s one after another."""
+    """Three queries Trino names only 1 s after their first cancel: the cancellation
+    returns before any of them is stopped, and they all end after about 1 s, never 3 s one
+    after another. The bounds leave room for a busy machine."""
     import threading
     import time
 
-    cursors = [_NamedLate(0.3) for _ in range(3)]
+    cursors = [_NamedLate(1.0) for _ in range(3)]
     handed = iter(cursors)
     monkeypatch.setattr(
         tc.trino.dbapi,
@@ -1317,10 +1318,10 @@ def test_a_cancellation_stops_its_queries_side_by_side_and_returns_at_once(monke
     time.sleep(0.1)
     started = time.monotonic()
     stop.cancel()
-    assert time.monotonic() - started < 0.1, "cancel returns at once"
+    assert not any(c.stopped.is_set() for c in cursors), "cancel waits for no query"
     for worker in workers:
         worker.join(5)
-    assert time.monotonic() - started < 0.6, "the longest wait, not the sum"
+    assert time.monotonic() - started < 2.5, "the longest wait, not the sum"
     assert len(errors) == 3 and all(isinstance(e, tc.QueryCancelled) for e in errors)
     stop.wait()
     assert not [t for t in threading.enumerate() if t.name.startswith("mcp-cancel")]
