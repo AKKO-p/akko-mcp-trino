@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/status-beta-yellow" alt="Status">
   <a href="https://scorecard.dev/viewer/?uri=github.com/AKKO-p/akko-mcp-trino"><img src="https://api.scorecard.dev/projects/github.com/AKKO-p/akko-mcp-trino/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://glama.ai/mcp/servers/AKKO-p/akko-mcp-trino"><img src="https://glama.ai/mcp/servers/AKKO-p/akko-mcp-trino/badges/score.svg" alt="AKKO-p/akko-mcp-trino MCP server" height="20"></a>
+  <a href="https://www.tensorblock.co/mcp/servers/github-akko-p-akko-mcp-trino-4064fba1"><img src="https://mcp-index.tensorblock.co/v1/servers/github-akko-p-akko-mcp-trino-4064fba1/badge.svg" alt="Indexed on TensorBlock MCP Index" /></a>
 </p>
 
 # akko-mcp-trino
