@@ -140,6 +140,24 @@ def test_the_absolute_links_of_the_readmes_name_files_that_exist():
     assert broken == []
 
 
+def test_the_commands_of_the_docs_name_the_current_image():
+    """A tag of two numbers in a command to copy follows the release, so that a reader never
+    starts an old minor version."""
+    server = json.loads((ROOT / "server.json").read_text(encoding="utf-8"))
+    minor = ".".join(server["version"].split(".")[:2])
+    pages = [ROOT / "README.md", ROOT / "README.fr.md", ROOT / "DOCKERHUB.md"]
+    pages += (ROOT / "docs").rglob("*.md")
+    tags = [
+        (page.name, tag)
+        for page in pages
+        for tag in re.findall(
+            r"akko-mcp-trino:(\d+\.\d+)(?![.\d])", page.read_text(encoding="utf-8")
+        )
+    ]
+    assert tags
+    assert [found for found in tags if found[1] != minor] == []
+
+
 def test_the_images_shown_outside_github_name_files_that_exist():
     """The READMEs, the Docker Hub page and the registry entry show images from `main` by URL."""
     base = "https://raw.githubusercontent.com/AKKO-p/akko-mcp-trino/main/"

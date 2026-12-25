@@ -105,7 +105,7 @@ docker run -d --name akko-mcp-trino -p 3000:3000 -p 3001:3001 \
   -e TRINO_TOKEN_EXCHANGE_URL=https://idp.example.com/realms/data/protocol/openid-connect/token \
   -e TRINO_TOKEN_EXCHANGE_CLIENT_ID=akko-mcp -e TRINO_TOKEN_EXCHANGE_CLIENT_SECRET \
   -e TRINO_TOKEN_EXCHANGE_AUDIENCE=trino \
-  akkoai/akko-mcp-trino:0.8
+  akkoai/akko-mcp-trino:0.11
 ```
 
 Sans token exchange, utilisez `-e TRINO_IDENTITY_MODE=impersonation -e TRINO_USER=mcp-service`,
@@ -121,14 +121,14 @@ d'accès de l'utilisateur dans `Authorization: Bearer <token>`. Vérifiez ensuit
 ```bash
 curl -s localhost:3001/health   # {"status":"ok"}
 curl -s localhost:3001/ready    # {"status":"ready"} dès que Trino répond
-docker run --rm akkoai/akko-mcp-trino:0.8 akko-mcp-trino --version
+docker run --rm akkoai/akko-mcp-trino:0.11 akko-mcp-trino --version
 ```
 
 `--check` marche aussi dans un conteneur :
 
 ```bash
 docker run --rm -e TRINO_HOST=... -e TRINO_HTTP_SCHEME=https -e MCP_JWKS_URL=... \
-  akkoai/akko-mcp-trino:0.8 akko-mcp-trino --check
+  akkoai/akko-mcp-trino:0.11 akko-mcp-trino --check
 ```
 
 ## Kubernetes et OpenShift

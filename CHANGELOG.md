@@ -6,6 +6,12 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Documentation
+- The Docker Hub page and the deployment guide start the current image (`0.11`); their commands still named `0.8`. A test now keeps these tags on the current minor version.
+
+### Tests
+- The test of side-by-side cancellation no longer fails on a busy machine: it checks that the cancellation returns before any query is stopped, instead of within 0.1 s.
+
 ## [0.11.1] - 2026-12-24
 
 ### Added
